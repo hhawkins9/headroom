@@ -133,6 +133,23 @@ Bare `/load` lists the files in `~/.config/headroom/conversations/`.
 3. Config file
 4. Built-in defaults
 
+## Privacy
+
+headroom makes network requests to exactly one destination: the Ollama host
+configured above. Three endpoints are called — `/api/version` (liveness
+check), `/api/show` (model metadata), and `/api/chat` (your messages). No
+telemetry, analytics, error reporting, or update checks are transmitted.
+
+With default settings (`http://localhost:11434`), chat content never leaves
+your machine. It travels over loopback to the local Ollama process and back.
+
+**If you override the host** — via `--host`, `OLLAMA_HOST`, or the `host` key
+in `config.json` — your messages are sent to whatever machine that URL points
+at. Double-check before pointing at a remote or cloud Ollama instance.
+
+The only local file headroom writes is `/save` output, which lands in
+`~/.config/headroom/conversations/`. Nothing else is persisted.
+
 ## Token counting
 
 Ollama's upstream API doesn't expose a tokenizer endpoint (PR #12030 is still
