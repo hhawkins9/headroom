@@ -13,6 +13,8 @@ import os
 import re
 import signal
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -53,6 +55,33 @@ class ChatState:
         """Wipe conversation history and token counter. Used by /clear."""
         self.messages = []
         self.context_tokens = 0
+
+
+# ---------- spinner ----------
+
+class Spinner:
+    _FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._spin, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join()
+        sys.stdout.write("\r\033[K")
+        sys.stdout.flush()
+
+    def _spin(self) -> None:
+        for frame in __import__("itertools").cycle(self._FRAMES):
+            if self._stop.is_set():
+                break
+            sys.stdout.write(f"\r{frame}")
+            sys.stdout.flush()
+            time.sleep(0.08)
 
 
 # ---------- http helpers ----------
@@ -149,15 +178,18 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     prompt_eval_count = 0
     eval_count = 0
     interrupted = False
+    spinner = Spinner()
 
     try:
+        spinner.start()
         resp = _http_post(f"{state.host}/api/chat", payload, stream=True)
     except urllib.error.URLError as e:
-        # Undo the user message we optimistically appended.
+        spinner.stop()
         state.messages.pop()
         print(f"\n{RED}Error: request to Ollama failed: {e}{RESET}", file=sys.stderr)
         return
 
+    first_token = True
     try:
         for line in resp:
             if not line:
@@ -168,6 +200,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
                 continue
 
             if "error" in chunk:
+                spinner.stop()
                 print(f"\n{RED}Ollama error: {chunk['error']}{RESET}", file=sys.stderr)
                 state.messages.pop()
                 return
@@ -175,6 +208,9 @@ def stream_chat(state: ChatState, user_message: str) -> None:
             msg = chunk.get("message") or {}
             piece = msg.get("content", "")
             if piece:
+                if first_token:
+                    spinner.stop()
+                    first_token = False
                 assistant_content += piece
                 print(piece, end="", flush=True)
 
@@ -183,6 +219,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
                 eval_count = chunk.get("eval_count", 0)
                 break
     except KeyboardInterrupt:
+        spinner.stop()
         interrupted = True
         print(f"\n{DIM}[interrupted]{RESET}")
     finally:
