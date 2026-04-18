@@ -1,4 +1,4 @@
-"""REPL command dispatch tests — drive input() with scripted lines."""
+"""REPL command dispatch tests — drive session.prompt() with scripted lines."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def _run_repl(state, inputs, interrupts=None):
     interrupts = interrupts or set()
     it = iter(enumerate(inputs))
 
-    def fake_input(_prompt):
+    def fake_prompt(_prompt=None, **_kw):
         try:
             i, line = next(it)
         except StopIteration:
@@ -30,7 +30,7 @@ def _run_repl(state, inputs, interrupts=None):
         return line
 
     buf = io.StringIO()
-    with mock.patch("builtins.input", side_effect=fake_input):
+    with mock.patch("prompt_toolkit.PromptSession.prompt", side_effect=fake_prompt):
         with redirect_stdout(buf):
             try:
                 repl(state)
@@ -64,11 +64,11 @@ class TestReplCommands(unittest.TestCase):
     def test_exit_raises_systemexit(self):
         it = iter(["/exit"])
 
-        def fake_input(_):
+        def fake_prompt(_prompt=None, **_kw):
             return next(it)
 
         state = _state()
-        with mock.patch("builtins.input", side_effect=fake_input):
+        with mock.patch("prompt_toolkit.PromptSession.prompt", side_effect=fake_prompt):
             with redirect_stdout(io.StringIO()):
                 with self.assertRaises(SystemExit) as cm:
                     repl(state)
@@ -79,17 +79,14 @@ class TestReplCommands(unittest.TestCase):
         self.assertIn("/save", out)
 
     def test_blank_line_ignored(self):
-        # Blank lines loop; EOFError ends the REPL. Should not call stream_chat.
         with mock.patch.object(headroom, "stream_chat") as sc:
             _run_repl(_state(), ["", "   "])
         sc.assert_not_called()
 
     def test_eof_exits_cleanly(self):
-        # No inputs — immediate EOFError. Should return, not raise.
         _run_repl(_state(), [])
 
     def test_ctrl_c_at_prompt_exits(self):
-        # KeyboardInterrupt at prompt exits cleanly (returns).
         _run_repl(_state(), ["whatever"], interrupts={0})
 
     def test_non_slash_triggers_stream_chat(self):
@@ -97,6 +94,24 @@ class TestReplCommands(unittest.TestCase):
             _run_repl(_state(), ["hello there"])
         sc.assert_called_once()
         self.assertEqual(sc.call_args[0][1], "hello there")
+
+    def test_multiline_triple_quote_joined(self):
+        inputs = ['"""line one', "line two", 'line three"""']
+        with mock.patch.object(headroom, "stream_chat") as sc:
+            _run_repl(_state(), inputs)
+        sc.assert_called_once()
+        sent = sc.call_args[0][1]
+        self.assertIn("line one", sent)
+        self.assertIn("line two", sent)
+        self.assertIn("line three", sent)
+
+    def test_multiline_inline_triple_quote(self):
+        """Opening and closing \"\"\" on the same line."""
+        inputs = ['"""just this"""']
+        with mock.patch.object(headroom, "stream_chat") as sc:
+            _run_repl(_state(), inputs)
+        sc.assert_called_once()
+        self.assertEqual(sc.call_args[0][1], "just this")
 
 
 if __name__ == "__main__":

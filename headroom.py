@@ -2,7 +2,7 @@
 """
 chat — a minimal Ollama CLI wrapper with context telemetry.
 
-Single-file, stdlib only. See README.md for details.
+Single-file. Requires prompt_toolkit for paste-aware input. See README.md for details.
 """
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import ANSI
 
 # ---------- constants ----------
 
@@ -467,21 +470,40 @@ def repl(state: ChatState) -> None:
         f"(ctx {state.num_ctx:,}). /help for commands.{RESET}"
     )
 
+    session: PromptSession = PromptSession()
+
     while True:
         try:
-            line = input(f"{BOLD}>{RESET} ")
+            line = session.prompt(ANSI(f"{BOLD}>{RESET} "))
         except EOFError:
             print()
             return
         except KeyboardInterrupt:
-            # Ctrl+C at an empty prompt exits. At a non-empty prompt it would
-            # already have cleared the line, so we always treat it as exit here.
             print()
             return
 
         line = line.strip()
         if not line:
             continue
+
+        if line.startswith('"""'):
+            inner = line[3:]
+            if inner.endswith('"""'):
+                line = inner[:-3].strip()
+            else:
+                parts = [inner]
+                while True:
+                    try:
+                        cont = session.prompt(ANSI(f"{DIM}...{RESET} "))
+                    except (EOFError, KeyboardInterrupt):
+                        break
+                    if cont.endswith('"""'):
+                        parts.append(cont[:-3])
+                        break
+                    parts.append(cont)
+                line = "\n".join(parts).strip()
+            if not line:
+                continue
 
         if line.startswith("/"):
             parts = line.split(None, 1)
