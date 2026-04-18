@@ -191,7 +191,7 @@ class TestStatusLineThresholds(unittest.TestCase):
         state.context_tokens = 0
         # Should not raise
         line = render_status_line(state)
-        self.assertIn("0/0", line)
+        self.assertIn("0 / 0", line)
 
 
 class TestInfoOutput(unittest.TestCase):

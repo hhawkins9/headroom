@@ -60,7 +60,8 @@ _console = Console(soft_wrap=True, highlight=False)
 
 SLASH_COMMANDS = [
     "/help", "/h", "/info", "/clear", "/clear-screen", "/cls",
-    "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think", "/exit", "/bye",
+    "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think",
+    "/model", "/models", "/exit", "/bye",
 ]
 
 
@@ -281,6 +282,21 @@ def check_ollama_alive(host: str) -> None:
         sys.exit(1)
 
 
+def _parse_context_window(info: dict) -> int:
+    """Extract num_ctx from a /api/show response dict. Falls back to 4096."""
+    params_str = info.get("parameters", "") or ""
+    match = re.search(r"num_ctx\s+(\d+)", params_str)
+    if match:
+        return int(match.group(1))
+
+    model_info = info.get("model_info", {}) or {}
+    for key, value in model_info.items():
+        if key.endswith(".context_length") and isinstance(value, int):
+            return value
+
+    return 4096  # Ollama's current default fallback
+
+
 def get_model_context_window(host: str, model: str) -> int:
     """
     Query /api/show for a model's declared num_ctx. Fall back to 4096 (Ollama's
@@ -298,18 +314,52 @@ def get_model_context_window(host: str, model: str) -> int:
             sys.exit(1)
         raise
 
-    # num_ctx can live in a few places depending on the model. Check in order.
-    params_str = info.get("parameters", "") or ""
-    match = re.search(r"num_ctx\s+(\d+)", params_str)
-    if match:
-        return int(match.group(1))
+    return _parse_context_window(info)
 
-    model_info = info.get("model_info", {}) or {}
-    for key, value in model_info.items():
-        if key.endswith(".context_length") and isinstance(value, int):
-            return value
 
-    return 4096  # Ollama's current default fallback
+def list_local_models(host: str) -> list[str]:
+    """Return sorted model names from GET /api/tags."""
+    try:
+        data = _http_get(f"{host}/api/tags")
+    except (urllib.error.URLError, ConnectionError) as e:
+        print(f"{RED}error listing models: {e}{RESET}")
+        return []
+    return sorted(m["name"] for m in data.get("models", []))
+
+
+def do_model(state: ChatState, raw_arg: str) -> None:
+    name = raw_arg.strip()
+    if not name:
+        print(f"{BOLD}model{RESET}  {state.model}  ({state.num_ctx:,} ctx)")
+        return
+    try:
+        info = _http_post(f"{state.host}/api/show", {"model": name})
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            print(f"{RED}model '{name}' not found locally — run `ollama pull {name}` first{RESET}")
+        else:
+            print(f"{RED}error: {e}{RESET}")
+        return
+    new_ctx = _parse_context_window(info)
+    if state.context_tokens > new_ctx:
+        print(
+            f"{YELLOW}warning: current conversation uses {state.context_tokens:,} tokens "
+            f"but '{name}' has a {new_ctx:,}-token context window — "
+            f"the next turn may fail{RESET}"
+        )
+    state.model = name
+    state.num_ctx = new_ctx
+    _console.print(f"switched to {name}  ({new_ctx:,} ctx)", style="dim")
+
+
+def do_models(state: ChatState) -> None:
+    names = list_local_models(state.host)
+    if not names:
+        print(f"{DIM}no local models found{RESET}")
+        return
+    for n in names:
+        marker = f"{BOLD}*{RESET} " if n == state.model else "  "
+        print(f"{marker}{n}")
 
 
 # ---------- streaming chat ----------
@@ -488,6 +538,8 @@ def print_help() -> None:
         "  /clear                clear conversation history and token counter\n"
         "  /clear-screen, /cls   clear the terminal screen\n"
         "  /think [on|off|auto]  toggle model thinking mid-session\n"
+        "  /model [name]         show current model or switch to <name>\n"
+        "  /models               list locally available Ollama models\n"
         "  /info                 show model, host, context usage\n"
         "  /help, /h             show this help\n"
         "  /exit, /bye           exit headroom\n"
@@ -791,6 +843,10 @@ def repl(state: ChatState) -> None:
                     continue
                 think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
                 _console.print(f"think set to {think_val}", style="dim")
+            elif cmd == "/model":
+                do_model(state, arg)
+            elif cmd == "/models":
+                do_models(state)
             elif cmd in ("/exit", "/bye"):
                 raise SystemExit(0)
             else:
