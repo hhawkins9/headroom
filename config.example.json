@@ -1,0 +1,4 @@
+{
+  "default_model": "gemma4:26b",
+  "host": "http://localhost:11434"
+}

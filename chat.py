@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""
+chat — a minimal Ollama CLI wrapper with context telemetry.
+
+Single-file, stdlib only. See README.md for details.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+# ---------- constants ----------
+
+DEFAULT_HOST = "http://localhost:11434"
+DEFAULT_MODEL = "gemma4:26b"
+CONFIG_DIR = Path.home() / ".config" / "chat"
+CONFIG_FILE = CONFIG_DIR / "config.json"
+CONVERSATIONS_DIR = CONFIG_DIR / "conversations"
+SAVE_SCHEMA_VERSION = 1
+
+# ANSI colors for the status line
+DIM = "\033[2m"
+YELLOW = "\033[33m"
+RED = "\033[31m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
+
+# ---------- state ----------
+
+
+@dataclass
+class ChatState:
+    """Holds everything the REPL needs to know about the current conversation."""
+
+    model: str
+    host: str
+    num_ctx: int
+    messages: list[dict[str, str]] = field(default_factory=list)
+    context_tokens: int = 0  # running total: sum of prompt_eval_count + eval_count
+
+    def reset(self) -> None:
+        """Wipe conversation history and token counter. Used by /clear."""
+        self.messages = []
+        self.context_tokens = 0
+
+
+# ---------- http helpers ----------
+
+
+def _http_post(url: str, payload: dict[str, Any], stream: bool = False):
+    """POST JSON and return either the parsed response dict or a streaming iterator."""
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    resp = urllib.request.urlopen(req, timeout=300)
+    if stream:
+        return resp  # caller iterates over .readline()
+    body = resp.read().decode("utf-8")
+    return json.loads(body)
+
+
+def _http_get(url: str) -> dict[str, Any]:
+    req = urllib.request.Request(url, method="GET")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def check_ollama_alive(host: str) -> None:
+    """Hit /api/version. If this fails, Ollama isn't running — exit with a clear message."""
+    try:
+        _http_get(f"{host}/api/version")
+    except (urllib.error.URLError, ConnectionError) as e:
+        print(
+            f"Error: couldn't reach Ollama at {host}\n"
+            f"  ({e})\n"
+            f"  Is `ollama serve` running?",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
+def get_model_context_window(host: str, model: str) -> int:
+    """
+    Query /api/show for a model's declared num_ctx. Fall back to 4096 (Ollama's
+    global default) if we can't find it. Exits if the model doesn't exist locally.
+    """
+    try:
+        info = _http_post(f"{host}/api/show", {"model": model})
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            print(
+                f"Error: model '{model}' not found locally.\n"
+                f"  Run `ollama pull {model}` first, or pass a different model name.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        raise
+
+    # num_ctx can live in a few places depending on the model. Check in order.
+    params_str = info.get("parameters", "") or ""
+    match = re.search(r"num_ctx\s+(\d+)", params_str)
+    if match:
+        return int(match.group(1))
+
+    model_info = info.get("model_info", {}) or {}
+    for key, value in model_info.items():
+        if key.endswith(".context_length") and isinstance(value, int):
+            return value
+
+    return 4096  # Ollama's current default fallback
+
+
+# ---------- streaming chat ----------
+
+
+def stream_chat(state: ChatState, user_message: str) -> None:
+    """
+    Send the full message history to /api/chat, stream tokens to stdout,
+    update state with the assistant's reply and token counts.
+
+    Handles Ctrl+C mid-stream: cancels the stream but keeps whatever
+    partial response was received and adds it to history.
+    """
+    state.messages.append({"role": "user", "content": user_message})
+
+    payload = {
+        "model": state.model,
+        "messages": state.messages,
+        "stream": True,
+        "options": {"num_ctx": state.num_ctx},
+    }
+
+    assistant_content = ""
+    prompt_eval_count = 0
+    eval_count = 0
+    interrupted = False
+
+    try:
+        resp = _http_post(f"{state.host}/api/chat", payload, stream=True)
+    except urllib.error.URLError as e:
+        # Undo the user message we optimistically appended.
+        state.messages.pop()
+        print(f"\n{RED}Error: request to Ollama failed: {e}{RESET}", file=sys.stderr)
+        return
+
+    try:
+        for line in resp:
+            if not line:
+                continue
+            try:
+                chunk = json.loads(line.decode("utf-8"))
+            except json.JSONDecodeError:
+                continue
+
+            if "error" in chunk:
+                print(f"\n{RED}Ollama error: {chunk['error']}{RESET}", file=sys.stderr)
+                state.messages.pop()
+                return
+
+            msg = chunk.get("message") or {}
+            piece = msg.get("content", "")
+            if piece:
+                assistant_content += piece
+                print(piece, end="", flush=True)
+
+            if chunk.get("done"):
+                prompt_eval_count = chunk.get("prompt_eval_count", 0)
+                eval_count = chunk.get("eval_count", 0)
+                break
+    except KeyboardInterrupt:
+        interrupted = True
+        print(f"\n{DIM}[interrupted]{RESET}")
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+    # Ensure we end on a newline before the status line.
+    if assistant_content and not assistant_content.endswith("\n"):
+        print()
+
+    if assistant_content:
+        state.messages.append({"role": "assistant", "content": assistant_content})
+
+        # Only the final chunk has the counts. If we were interrupted before
+        # the done chunk arrived, we don't get authoritative counts — skip the
+        # update so we don't lie. Next turn will self-correct.
+        if not interrupted:
+            state.context_tokens += prompt_eval_count + eval_count
+    else:
+        # Nothing got generated — roll back the user message so history stays clean.
+        state.messages.pop()
+
+    print(render_status_line(state))
+
+
+# ---------- display ----------
+
+
+def render_status_line(state: ChatState) -> str:
+    used = state.context_tokens
+    total = state.num_ctx
+    pct = (used / total * 100) if total else 0
+    if pct >= 90:
+        color = RED
+    elif pct >= 70:
+        color = YELLOW
+    else:
+        color = DIM
+    return f"{color}[ctx {used:,}/{total:,} · {pct:.0f}%]{RESET}"
+
+
+def print_info(state: ChatState) -> None:
+    print(f"{BOLD}model{RESET}    {state.model}")
+    print(f"{BOLD}host{RESET}     {state.host}")
+    print(f"{BOLD}ctx{RESET}      {state.context_tokens:,} / {state.num_ctx:,} tokens")
+    print(f"{BOLD}messages{RESET} {len(state.messages)}")
+
+
+def print_help() -> None:
+    print(
+        "commands:\n"
+        "  /save <filename>   save conversation to ~/.config/chat/conversations/\n"
+        "  /clear             clear conversation history and token counter\n"
+        "  /info              show model, host, context usage\n"
+        "  /help              show this help\n"
+        "  Ctrl+L             clear screen (shell builtin, not a /command)\n"
+        "  Ctrl+C             cancel in-flight response / exit at prompt\n"
+        "  Ctrl+D             exit"
+    )
+
+
+# ---------- save ----------
+
+
+def do_save(state: ChatState, raw_name: str) -> None:
+    name = raw_name.strip()
+    if not name:
+        print(f"{RED}usage: /save <filename>{RESET}")
+        return
+    if "/" in name or "\\" in name or name.startswith("."):
+        print(f"{RED}invalid filename (no path separators or leading dots){RESET}")
+        return
+    if not name.endswith(".json"):
+        name += ".json"
+    if not state.messages:
+        print(f"{DIM}nothing to save (no messages yet){RESET}")
+        return
+
+    CONVERSATIONS_DIR.mkdir(parents=True, exist_ok=True)
+    path = CONVERSATIONS_DIR / name
+    payload = {
+        "version": SAVE_SCHEMA_VERSION,
+        "model": state.model,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "title": raw_name.strip(),
+        "messages": state.messages,
+    }
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(f"{DIM}saved {len(state.messages)} messages to {path}{RESET}")
+
+
+# ---------- config ----------
+
+
+def load_config() -> dict[str, Any]:
+    if not CONFIG_FILE.exists():
+        return {}
+    try:
+        return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        print(
+            f"{RED}Warning: config at {CONFIG_FILE} is malformed JSON ({e}). "
+            f"Using defaults.{RESET}",
+            file=sys.stderr,
+        )
+        return {}
+
+
+def resolve_host(cli_host: str | None, config: dict[str, Any]) -> str:
+    # Precedence: CLI arg > env var > config file > default
+    if cli_host:
+        return cli_host
+    env_host = os.environ.get("OLLAMA_HOST")
+    if env_host:
+        # OLLAMA_HOST can be bare "host:port" — normalize to a URL.
+        if not env_host.startswith(("http://", "https://")):
+            env_host = f"http://{env_host}"
+        return env_host
+    if "host" in config:
+        return config["host"]
+    return DEFAULT_HOST
+
+
+def resolve_model(cli_model: str | None, config: dict[str, Any]) -> str:
+    if cli_model:
+        return cli_model
+    return config.get("default_model", DEFAULT_MODEL)
+
+
+# ---------- repl ----------
+
+
+def repl(state: ChatState) -> None:
+    print(
+        f"{DIM}chat — {state.model} @ {state.host} "
+        f"(ctx {state.num_ctx:,}). /help for commands.{RESET}"
+    )
+
+    while True:
+        try:
+            line = input(f"{BOLD}>{RESET} ")
+        except EOFError:
+            print()
+            return
+        except KeyboardInterrupt:
+            # Ctrl+C at an empty prompt exits. At a non-empty prompt it would
+            # already have cleared the line, so we always treat it as exit here.
+            print()
+            return
+
+        line = line.strip()
+        if not line:
+            continue
+
+        if line.startswith("/"):
+            parts = line.split(None, 1)
+            cmd = parts[0].lower()
+            arg = parts[1] if len(parts) > 1 else ""
+
+            if cmd == "/help":
+                print_help()
+            elif cmd == "/info":
+                print_info(state)
+            elif cmd == "/clear":
+                state.reset()
+                print(f"{DIM}conversation cleared{RESET}")
+            elif cmd == "/save":
+                do_save(state, arg)
+            else:
+                print(f"{RED}unknown command: {cmd}{RESET}  (try /help)")
+            continue
+
+        stream_chat(state, line)
+
+
+# ---------- entry point ----------
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        prog="chat",
+        description="Minimal Ollama CLI wrapper with context telemetry.",
+    )
+    p.add_argument(
+        "model",
+        nargs="?",
+        default=None,
+        help=f"Model to use (default from config, falls back to {DEFAULT_MODEL})",
+    )
+    p.add_argument(
+        "--host",
+        default=None,
+        help="Ollama host URL (overrides OLLAMA_HOST and config)",
+    )
+    return p.parse_args()
+
+
+def main() -> None:
+    # Make SIGPIPE behave normally if piped into head, etc.
+    try:
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    except (AttributeError, ValueError):
+        pass  # Windows
+
+    args = parse_args()
+    config = load_config()
+    host = resolve_host(args.host, config)
+    model = resolve_model(args.model, config)
+
+    check_ollama_alive(host)
+    num_ctx = get_model_context_window(host, model)
+
+    state = ChatState(model=model, host=host, num_ctx=num_ctx)
+    try:
+        repl(state)
+    except KeyboardInterrupt:
+        print()
+
+
+if __name__ == "__main__":
+    main()
