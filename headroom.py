@@ -51,7 +51,7 @@ class ChatState:
     num_ctx: int
     think: bool | None = None  # None = let Ollama decide; False = suppress thinking
     messages: list[dict[str, str]] = field(default_factory=list)
-    context_tokens: int = 0  # running total: sum of prompt_eval_count + eval_count
+    context_tokens: int = 0  # authoritative: last turn's prompt_eval_count + eval_count
 
     def reset(self) -> None:
         """Wipe conversation history and token counter. Used by /clear."""
@@ -257,7 +257,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         # the done chunk arrived, we don't get authoritative counts — skip the
         # update so we don't lie. Next turn will self-correct.
         if not interrupted:
-            state.context_tokens += prompt_eval_count + eval_count
+            state.context_tokens = prompt_eval_count + eval_count
     else:
         # Nothing got generated — roll back the user message so history stays clean.
         state.messages.pop()
@@ -292,6 +292,7 @@ def print_help() -> None:
     print(
         "commands:\n"
         "  /save <filename>   save conversation to ~/.config/headroom/conversations/\n"
+        "  /load [filename]   load a saved conversation (no arg lists files)\n"
         "  /clear             clear conversation history and token counter\n"
         "  /clear-screen      clear the terminal screen\n"
         "  /info              show model, host, context usage\n"
@@ -330,6 +331,90 @@ def do_save(state: ChatState, raw_name: str) -> None:
     }
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(f"{DIM}saved {len(state.messages)} messages to {path}{RESET}")
+
+
+# ---------- load ----------
+
+
+_VALID_ROLES = {"user", "assistant", "system"}
+
+
+def do_load(state: ChatState, raw_name: str) -> None:
+    name = raw_name.strip()
+
+    # Bare /load: list available files.
+    if not name:
+        if not CONVERSATIONS_DIR.exists():
+            print(f"{DIM}no saved conversations yet{RESET}")
+            return
+        files = sorted(p.name for p in CONVERSATIONS_DIR.glob("*.json"))
+        if not files:
+            print(f"{DIM}no saved conversations yet{RESET}")
+            return
+        print(f"{DIM}saved conversations in {CONVERSATIONS_DIR}:{RESET}")
+        for f in files:
+            print(f"  {f}")
+        return
+
+    if "/" in name or "\\" in name or name.startswith("."):
+        print(f"{RED}invalid filename (no path separators or leading dots){RESET}")
+        return
+    if not name.endswith(".json"):
+        name += ".json"
+
+    if state.messages:
+        print(
+            f"{RED}refusing to load: current conversation is not empty. "
+            f"Run /clear first.{RESET}"
+        )
+        return
+
+    path = CONVERSATIONS_DIR / name
+    if not path.exists():
+        print(f"{RED}no such file: {path}{RESET}")
+        return
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        print(f"{RED}could not parse {path}: {e}{RESET}")
+        return
+
+    version = data.get("version")
+    if version != SAVE_SCHEMA_VERSION:
+        print(
+            f"{RED}unsupported save schema version {version!r} "
+            f"(expected {SAVE_SCHEMA_VERSION}){RESET}"
+        )
+        return
+
+    messages = data.get("messages")
+    if not isinstance(messages, list) or not messages:
+        print(f"{RED}file has no messages{RESET}")
+        return
+    for i, m in enumerate(messages):
+        if (
+            not isinstance(m, dict)
+            or m.get("role") not in _VALID_ROLES
+            or not isinstance(m.get("content"), str)
+        ):
+            print(f"{RED}malformed message at index {i}{RESET}")
+            return
+
+    saved_model = data.get("model")
+    if saved_model and saved_model != state.model:
+        print(
+            f"{YELLOW}warning: file was saved with model {saved_model!r}, "
+            f"current is {state.model!r}. Tokenization and context sizes may differ.{RESET}"
+        )
+
+    state.messages = messages
+    # Token count is unknown until the next live turn updates it authoritatively.
+    state.context_tokens = 0
+    print(
+        f"{DIM}loaded {len(messages)} messages from {path}. "
+        f"Token count will refresh on next response.{RESET}"
+    )
 
 
 # ---------- config ----------
@@ -409,6 +494,8 @@ def repl(state: ChatState) -> None:
                 print(f"{DIM}conversation cleared{RESET}")
             elif cmd == "/save":
                 do_save(state, arg)
+            elif cmd == "/load":
+                do_load(state, arg)
             elif cmd == "/clear-screen":
                 print("\033[2J\033[H", end="")
             elif cmd == "/exit":

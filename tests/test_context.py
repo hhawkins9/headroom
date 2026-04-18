@@ -53,7 +53,10 @@ class TestTokenAccumulation(unittest.TestCase):
         self.assertEqual(len(state.messages), 2)
         self.assertEqual(state.messages[-1], {"role": "assistant", "content": "hi"})
 
-    def test_multi_turn_accumulates(self):
+    def test_multi_turn_reflects_latest_only(self):
+        """context_tokens is authoritative: it equals the last turn's
+        prompt_eval_count + eval_count, not a running sum.
+        Ollama's prompt_eval_count already includes prior context."""
         state = _state()
         turn1 = [
             {"message": {"content": "a"}, "done": False},
@@ -67,8 +70,9 @@ class TestTokenAccumulation(unittest.TestCase):
         with mock.patch.object(headroom, "_http_post", side_effect=lambda *a, **kw: next(responses)):
             with redirect_stdout(io.StringIO()):
                 stream_chat(state, "first")
+                self.assertEqual(state.context_tokens, 7)
                 stream_chat(state, "second")
-        self.assertEqual(state.context_tokens, 5 + 2 + 9 + 4)
+        self.assertEqual(state.context_tokens, 13)
 
     def test_missing_counts_treated_as_zero(self):
         state = _state()

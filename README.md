@@ -54,6 +54,7 @@ headroom --help
 | Command            | What it does                                          |
 |--------------------|-------------------------------------------------------|
 | `/save <filename>` | Save conversation to `~/.config/headroom/conversations/`  |
+| `/load [filename]` | Load a saved conversation (no arg lists available files) |
 | `/clear`           | Wipe conversation history and token counter          |
 | `/info`            | Show model, host, context window, current usage       |
 | `/help`            | Show command list                                     |
@@ -98,8 +99,22 @@ dots are rejected.
 }
 ```
 
-No `/load` command in v1. Saved files are archives — readable with `jq`,
-editable in any text editor, future-proofed with a `version` field.
+Saved files are also readable with `jq` and editable in any text editor —
+the `version` field guards against schema drift.
+
+### Loading a saved conversation
+
+```
+/load tuesday-debug
+```
+
+`/load` refuses to run if the current conversation is non-empty — run `/clear`
+first. It validates the schema version and message shape before touching state,
+and warns if the file was saved with a different model than the current session.
+The token counter resets to 0 and self-corrects on the next live response
+(Ollama's `prompt_eval_count` reports the true context size).
+
+Bare `/load` lists the files in `~/.config/headroom/conversations/`.
 
 ## Configuration
 
@@ -121,16 +136,18 @@ editable in any text editor, future-proofed with a `version` field.
 ## Token counting
 
 Ollama's upstream API doesn't expose a tokenizer endpoint (PR #12030 is still
-open as of this writing). So context usage is tracked by accumulating
-`prompt_eval_count + eval_count` from each turn's final response chunk. This
-is authoritative — it's what the server actually tokenized — but it only
-updates after a completed response. If you `Ctrl+C` mid-stream, the counter
-skips that turn and self-corrects on the next one.
+open as of this writing). So context usage is read directly from each turn's
+final chunk: `context_tokens = prompt_eval_count + eval_count`. That's the
+server's own count of the prompt it just processed plus the response it
+generated — authoritative, and correct even after `/load` or cache misses
+(it's a *reading* each turn, not a running sum).
+
+If you `Ctrl+C` mid-stream, no authoritative count arrives, so the counter
+holds its prior value and self-corrects on the next completed turn.
 
 ## Design non-goals (for v1)
 
 - Mid-conversation model switching
-- `/load` / conversation resumption
 - Auto-summarization / context compaction
 - System prompt management
 - readline history (up-arrow recall)
