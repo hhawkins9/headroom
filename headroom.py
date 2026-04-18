@@ -26,13 +26,14 @@ from typing import Any, Iterator
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "gemma4:26b"
-CONFIG_DIR = Path.home() / ".config" / "chat"
+CONFIG_DIR = Path.home() / ".config" / "headroom"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 CONVERSATIONS_DIR = CONFIG_DIR / "conversations"
 SAVE_SCHEMA_VERSION = 1
 
 # ANSI colors for the status line
 DIM = "\033[2m"
+ITALIC = "\033[3m"
 YELLOW = "\033[33m"
 RED = "\033[31m"
 BOLD = "\033[1m"
@@ -48,6 +49,7 @@ class ChatState:
     model: str
     host: str
     num_ctx: int
+    think: bool | None = None  # None = let Ollama decide; False = suppress thinking
     messages: list[dict[str, str]] = field(default_factory=list)
     context_tokens: int = 0  # running total: sum of prompt_eval_count + eval_count
 
@@ -173,6 +175,8 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         "stream": True,
         "options": {"num_ctx": state.num_ctx},
     }
+    if state.think is not None:
+        payload["think"] = state.think
 
     assistant_content = ""
     prompt_eval_count = 0
@@ -190,6 +194,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         return
 
     first_token = True
+    was_thinking = False
     try:
         for line in resp:
             if not line:
@@ -206,11 +211,24 @@ def stream_chat(state: ChatState, user_message: str) -> None:
                 return
 
             msg = chunk.get("message") or {}
+
+            thought = msg.get("thinking", "")
+            if thought:
+                if first_token:
+                    spinner.stop()
+                    first_token = False
+                    was_thinking = True
+                    print(f"{DIM}{ITALIC}", end="", flush=True)
+                print(thought, end="", flush=True)
+
             piece = msg.get("content", "")
             if piece:
                 if first_token:
                     spinner.stop()
                     first_token = False
+                elif was_thinking:
+                    print(f"{RESET}\n{DIM}---{RESET}\n", flush=True)
+                    was_thinking = False
                 assistant_content += piece
                 print(piece, end="", flush=True)
 
@@ -221,7 +239,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     except KeyboardInterrupt:
         spinner.stop()
         interrupted = True
-        print(f"\n{DIM}[interrupted]{RESET}")
+        print(f"{RESET}\n{DIM}[interrupted]{RESET}")
     finally:
         try:
             resp.close()
@@ -421,6 +439,13 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Ollama host URL (overrides OLLAMA_HOST and config)",
     )
+    p.add_argument(
+        "--think",
+        default=None,
+        type=lambda x: x.lower() not in ("false", "0", "no"),
+        metavar="{true,false}",
+        help="Enable or disable model thinking (default: model decides)",
+    )
     return p.parse_args()
 
 
@@ -439,7 +464,7 @@ def main() -> None:
     check_ollama_alive(host)
     num_ctx = get_model_context_window(host, model)
 
-    state = ChatState(model=model, host=host, num_ctx=num_ctx)
+    state = ChatState(model=model, host=host, num_ctx=num_ctx, think=args.think)
     try:
         repl(state)
     except KeyboardInterrupt:
