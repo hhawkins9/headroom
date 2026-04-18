@@ -55,11 +55,13 @@ class ChatState:
     think: bool | None = None  # None = let Ollama decide; False = suppress thinking
     messages: list[dict[str, str]] = field(default_factory=list)
     context_tokens: int = 0  # authoritative: last turn's prompt_eval_count + eval_count
+    pending_warmup: bool = False  # set after /load; first turn pays a full prompt eval
 
     def reset(self) -> None:
         """Wipe conversation history and token counter. Used by /clear."""
         self.messages = []
         self.context_tokens = 0
+        self.pending_warmup = False
 
 
 # ---------- spinner ----------
@@ -186,6 +188,13 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     eval_count = 0
     interrupted = False
     spinner = Spinner()
+
+    if state.pending_warmup:
+        print(
+            f"{DIM}warming up on loaded conversation — first reply may take a while "
+            f"while the model processes the full history...{RESET}"
+        )
+        state.pending_warmup = False
 
     try:
         spinner.start()
@@ -417,6 +426,7 @@ def do_load(state: ChatState, raw_name: str) -> None:
     state.messages = messages
     # Token count is unknown until the next live turn updates it authoritatively.
     state.context_tokens = 0
+    state.pending_warmup = True
     print(
         f"{DIM}loaded {len(messages)} messages from {path}. "
         f"Token count will refresh on next response.{RESET}"
