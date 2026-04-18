@@ -83,6 +83,18 @@ headroom --help
 | `Ctrl+C`                  | Cancel in-flight response (at prompt: exit)                |
 | `Ctrl+D`                  | Exit                                                       |
 
+### Markdown rendering
+
+Assistant prose is rendered as Markdown while streaming — bold, italic,
+headings, bullet lists, inline code — using Rich's `Live` display. Text
+appears in formatted chunks at ~12 Hz rather than token-by-token.
+
+Code blocks are unaffected: they still render as syntax-highlighted panels
+with `/copy N` titles. Thinking output is also unaffected.
+
+Set `"render_markdown": false` in `config.json` to revert to plain
+token-by-token streaming.
+
 ### Code blocks
 
 Each code block is rendered in a syntax-highlighted panel. The panel title
@@ -183,7 +195,8 @@ Bare `/load` lists the files in `~/.config/headroom/conversations/`.
 ```json
 {
   "default_model": "llama3.2:3b",
-  "host": "http://localhost:11434"
+  "host": "http://localhost:11434",
+  "render_markdown": true
 }
 ```
 

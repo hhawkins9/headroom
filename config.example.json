@@ -1,4 +1,5 @@
 {
   "default_model": "llama3.2:3b",
-  "host": "http://localhost:11434"
+  "host": "http://localhost:11434",
+  "render_markdown": true
 }
