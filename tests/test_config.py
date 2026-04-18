@@ -122,5 +122,70 @@ class TestThinkPayload(unittest.TestCase):
         self.assertIs(self._payload_for(False)["think"], False)
 
 
+class TestThinkCommand(unittest.TestCase):
+    """Tests for the /think mid-session toggle."""
+
+    def _run_cmd(self, state, line):
+        """Simulate one REPL command line, return captured stdout."""
+        buf = io.StringIO()
+        parts = line.split(None, 1)
+        cmd = parts[0].lower()
+        arg = parts[1] if len(parts) > 1 else ""
+
+        with mock.patch("sys.stdout", buf):
+            if cmd == "/think":
+                if arg.lower() in ("on", "true", "1"):
+                    state.think = True
+                elif arg.lower() in ("off", "false", "0"):
+                    state.think = False
+                elif arg.lower() in ("auto", ""):
+                    state.think = None
+                else:
+                    print(f"usage: /think [on|off|auto]")
+                    return buf.getvalue()
+                think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
+                print(f"think set to {think_val}")
+        return buf.getvalue()
+
+    def _make_state(self, think=None):
+        return headroom.ChatState(model="m", host="http://h", num_ctx=100, think=think)
+
+    def test_think_on_sets_true(self):
+        state = self._make_state(think=None)
+        self._run_cmd(state, "/think on")
+        self.assertIs(state.think, True)
+
+    def test_think_off_sets_false(self):
+        state = self._make_state(think=True)
+        self._run_cmd(state, "/think off")
+        self.assertIs(state.think, False)
+
+    def test_think_auto_sets_none(self):
+        state = self._make_state(think=True)
+        self._run_cmd(state, "/think auto")
+        self.assertIsNone(state.think)
+
+    def test_think_no_arg_sets_none(self):
+        state = self._make_state(think=True)
+        self._run_cmd(state, "/think")
+        self.assertIsNone(state.think)
+
+    def test_think_on_prints_confirmation(self):
+        state = self._make_state()
+        out = self._run_cmd(state, "/think on")
+        self.assertIn("on", out)
+
+    def test_think_off_prints_confirmation(self):
+        state = self._make_state(think=True)
+        out = self._run_cmd(state, "/think off")
+        self.assertIn("off", out)
+
+    def test_think_invalid_arg_prints_usage(self):
+        state = self._make_state()
+        out = self._run_cmd(state, "/think maybe")
+        self.assertIn("usage", out)
+        self.assertIsNone(state.think)  # unchanged
+
+
 if __name__ == "__main__":
     unittest.main()

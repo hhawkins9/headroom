@@ -282,10 +282,12 @@ def render_status_line(state: ChatState) -> str:
 
 
 def print_info(state: ChatState) -> None:
+    think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
     print(f"{BOLD}model{RESET}    {state.model}")
     print(f"{BOLD}host{RESET}     {state.host}")
     print(f"{BOLD}ctx{RESET}      {state.context_tokens:,} / {state.num_ctx:,} tokens")
     print(f"{BOLD}messages{RESET} {len(state.messages)}")
+    print(f"{BOLD}think{RESET}    {think_val}")
 
 
 def print_help() -> None:
@@ -295,6 +297,7 @@ def print_help() -> None:
         "  /load [filename]   load a saved conversation (no arg lists files)\n"
         "  /clear             clear conversation history and token counter\n"
         "  /clear-screen      clear the terminal screen\n"
+        "  /think [on|off|auto]  toggle model thinking mid-session\n"
         "  /info              show model, host, context usage\n"
         "  /help              show this help\n"
         "  /exit              exit headroom\n"
@@ -498,6 +501,18 @@ def repl(state: ChatState) -> None:
                 do_load(state, arg)
             elif cmd == "/clear-screen":
                 print("\033[2J\033[H", end="")
+            elif cmd == "/think":
+                if arg.lower() in ("on", "true", "1"):
+                    state.think = True
+                elif arg.lower() in ("off", "false", "0"):
+                    state.think = False
+                elif arg.lower() in ("auto", ""):
+                    state.think = None
+                else:
+                    print(f"{RED}usage: /think [on|off|auto]{RESET}")
+                    continue
+                think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
+                print(f"{DIM}think set to {think_val}{RESET}")
             elif cmd == "/exit":
                 raise SystemExit(0)
             else:

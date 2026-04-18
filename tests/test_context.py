@@ -210,6 +210,27 @@ class TestInfoOutput(unittest.TestCase):
         self.assertIn("messages", out)
         self.assertIn("2", out)
 
+    def test_info_shows_think_on(self):
+        state = _state(think=True)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            headroom.print_info(state)
+        self.assertIn("on", buf.getvalue())
+
+    def test_info_shows_think_off(self):
+        state = _state(think=False)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            headroom.print_info(state)
+        self.assertIn("off", buf.getvalue())
+
+    def test_info_shows_think_auto(self):
+        state = _state(think=None)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            headroom.print_info(state)
+        self.assertIn("auto", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
