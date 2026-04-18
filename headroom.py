@@ -25,7 +25,10 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.completion import CompleteEvent, Completer, Completion, WordCompleter
+from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI
+from prompt_toolkit.history import FileHistory
 from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
@@ -55,6 +58,23 @@ if os.environ.get("NO_COLOR"):
 # line truncation; panels manage their own width.
 _console = Console(soft_wrap=True, highlight=False)
 
+SLASH_COMMANDS = [
+    "/help", "/h", "/info", "/clear", "/clear-screen",
+    "/save", "/load", "/copy", "/think", "/exit", "/bye",
+]
+
+
+class _SlashCompleter(Completer):
+    """Complete slash commands only when the buffer starts with '/'."""
+
+    def __init__(self) -> None:
+        self._inner = WordCompleter(SLASH_COMMANDS, ignore_case=True)
+
+    def get_completions(self, document: Document, complete_event: CompleteEvent):
+        if document.text_before_cursor.startswith("/"):
+            yield from self._inner.get_completions(document, complete_event)
+
+
 # ---------- state ----------
 
 
@@ -72,6 +92,8 @@ class ChatState:
     # Fenced code blocks extracted from the most recent assistant turn.
     # Reset at the start of each turn; indexed from 1 by /copy.
     last_blocks: list[dict[str, str]] = field(default_factory=list)
+    last_eval_count: int = 0
+    last_eval_duration_ns: int = 0
 
     def reset(self) -> None:
         """Wipe conversation history and token counter. Used by /clear."""
@@ -79,6 +101,8 @@ class ChatState:
         self.context_tokens = 0
         self.pending_warmup = False
         self.last_blocks = []
+        self.last_eval_count = 0
+        self.last_eval_duration_ns = 0
 
 
 # ---------- spinner ----------
@@ -314,6 +338,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     assistant_content = ""
     prompt_eval_count = 0
     eval_count = 0
+    eval_duration_ns = 0
     interrupted = False
     spinner = Spinner()
 
@@ -378,6 +403,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
             if chunk.get("done"):
                 prompt_eval_count = chunk.get("prompt_eval_count", 0)
                 eval_count = chunk.get("eval_count", 0)
+                eval_duration_ns = chunk.get("eval_duration", 0)
                 break
     except KeyboardInterrupt:
         spinner.stop()
@@ -402,6 +428,8 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         # update so we don't lie. Next turn will self-correct.
         if not interrupted:
             state.context_tokens = prompt_eval_count + eval_count
+            state.last_eval_count = eval_count
+            state.last_eval_duration_ns = eval_duration_ns
     else:
         # Nothing got generated — roll back the user message so history stays clean.
         state.messages.pop()
@@ -410,6 +438,17 @@ def stream_chat(state: ChatState, user_message: str) -> None:
 
 
 # ---------- display ----------
+
+
+def _ctx_bar(pct: float, width: int = 8) -> str:
+    """Return a unicode block-element bar for the given percentage (0–100)."""
+    blocks = " ▏▎▍▌▋▊▉█"
+    filled = pct / 100 * width
+    full_cells = int(filled)
+    remainder = filled - full_cells
+    partial = blocks[round(remainder * 8)]
+    empty = width - full_cells - (1 if partial != " " else 0)
+    return "█" * full_cells + (partial if partial != " " else "") + "░" * empty
 
 
 def render_status_line(state: ChatState) -> str:
@@ -422,7 +461,12 @@ def render_status_line(state: ChatState) -> str:
         color = YELLOW
     else:
         color = DIM
-    return f"{color}[ctx {used:,}/{total:,} · {pct:.0f}%]{RESET}"
+    bar = _ctx_bar(pct)
+    toks_seg = ""
+    if state.last_eval_duration_ns > 0 and state.last_eval_count > 0:
+        toks_per_sec = state.last_eval_count / (state.last_eval_duration_ns / 1e9)
+        toks_seg = f"  ·  {toks_per_sec:.0f} tok/s"
+    return f"{color}{bar} {pct:.0f}%  ·  {used:,} / {total:,} tokens{toks_seg}{RESET}"
 
 
 def print_info(state: ChatState) -> None:
@@ -437,17 +481,17 @@ def print_info(state: ChatState) -> None:
 def print_help() -> None:
     print(
         "commands:\n"
-        "  /save <filename>   save conversation to ~/.config/headroom/conversations/\n"
-        "  /load [filename]   load a saved conversation (no arg lists files)\n"
-        "  /copy <n>          copy code block N from the most recent reply\n"
-        "  /clear             clear conversation history and token counter\n"
-        "  /clear-screen      clear the terminal screen\n"
+        "  /save <filename>      save conversation to ~/.config/headroom/conversations/\n"
+        "  /load [filename]      load a saved conversation (no arg lists files)\n"
+        "  /copy <n>             copy code block N from the most recent reply\n"
+        "  /clear                clear conversation history and token counter\n"
+        "  /clear-screen         clear the terminal screen\n"
         "  /think [on|off|auto]  toggle model thinking mid-session\n"
-        "  /info              show model, host, context usage\n"
-        "  /help, /h          show this help\n"
-        "  /exit              exit headroom\n"
-        "  Ctrl+C             cancel in-flight response / exit at prompt\n"
-        "  Ctrl+D             exit"
+        "  /info                 show model, host, context usage\n"
+        "  /help, /h             show this help\n"
+        "  /exit, /bye           exit headroom\n"
+        "  Ctrl+C                cancel in-flight response / exit at prompt\n"
+        "  Ctrl+D                exit"
     )
 
 
@@ -674,7 +718,12 @@ def repl(state: ChatState) -> None:
         style="dim",
     )
 
-    session: PromptSession = PromptSession()
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    session: PromptSession = PromptSession(
+        history=FileHistory(str(CONFIG_DIR / "history")),
+        completer=_SlashCompleter(),
+        complete_while_typing=False,
+    )
 
     while True:
         try:
@@ -741,7 +790,7 @@ def repl(state: ChatState) -> None:
                     continue
                 think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
                 _console.print(f"think set to {think_val}", style="dim")
-            elif cmd == "/exit":
+            elif cmd in ("/exit", "/bye"):
                 raise SystemExit(0)
             else:
                 print(f"{RED}unknown command: {cmd}{RESET}  (try /help)")

@@ -4,7 +4,7 @@ A minimal Python wrapper around Ollama's `/api/chat` endpoint. Adds cumulative
 context telemetry and a few quality-of-life commands, while keeping the
 native-CLI feel.
 
-Single file, stdlib only, no dependencies.
+Single file, with `rich` and `prompt_toolkit` for terminal UI.
 
 > **Why `headroom` and not `chat`?** macOS ships a `/usr/sbin/chat` binary (a
 > legacy PPP dial-up utility). Naming the command `chat` would shadow it.
@@ -14,63 +14,109 @@ Single file, stdlib only, no dependencies.
 
 This is worth reading once so you don't forget where things live.
 
-**Code (this repo)**: `~/projects/headroom/`
+**Code (this repo)**: wherever you cloned it (the examples below use
+`~/projects/headroom/` — pick anything)
 - `headroom.py` — the script
 - `config.example.json` — template to copy
+- `requirements.txt` — `rich` and `prompt_toolkit`
 - `README.md` — this file
 
 **User data (never in git)**: `~/.config/headroom/`
 - `config.json` — your actual config (optional; defaults work fine without it)
 - `conversations/` — `/save` output lands here as JSON files
+- `history` — prompt history for cross-session up-arrow recall (written automatically)
 
 The code and user data are kept separate on purpose. You can blow away
 `~/projects/headroom/` and re-clone without losing any saved conversations.
 
 ## Install
 
+Requires Python 3.10+ and Ollama 0.21+.
+
 ```bash
 git clone <this repo> ~/projects/headroom
-chmod +x ~/projects/headroom/headroom.py
-ln -s ~/projects/headroom/headroom.py ~/bin/headroom
+cd ~/projects/headroom
+pip install -r requirements.txt
+chmod +x headroom.py
+
+# Put it on your PATH (adjust target dir to taste):
+ln -s "$PWD/headroom.py" ~/bin/headroom   # or /usr/local/bin, ~/.local/bin, etc.
 
 # Optional: create a config
 mkdir -p ~/.config/headroom
-cp ~/projects/headroom/config.example.json ~/.config/headroom/config.json
+cp config.example.json ~/.config/headroom/config.json
 ```
 
 Ollama must be running (`ollama serve`, or via the desktop app).
+
+### Running tests
+
+```bash
+python -m pytest tests/ -x -q
+```
 
 ## Usage
 
 ```bash
 headroom                       # launch with the configured default model
-headroom gemma4:26b            # launch with a specific model
+headroom llama3.2:3b            # launch with a specific model
 headroom --host http://box:11434   # point at a different Ollama host
+headroom --think true          # force thinking on (or false to disable)
 headroom --help
 ```
 
 ### REPL commands
 
-| Command            | What it does                                          |
-|--------------------|-------------------------------------------------------|
-| `/save <filename>` | Save conversation to `~/.config/headroom/conversations/`  |
-| `/load [filename]` | Load a saved conversation (no arg lists available files) |
-| `/clear`           | Wipe conversation history and token counter          |
-| `/info`            | Show model, host, context window, current usage       |
-| `/help`            | Show command list                                     |
-| `Ctrl+L`           | Clear screen (shell builtin, not a `/command`)        |
-| `Ctrl+C`           | Cancel in-flight response (at prompt: exit)           |
-| `Ctrl+D`           | Exit                                                  |
+| Command                 | What it does                                               |
+|-------------------------|------------------------------------------------------------|
+| `/save <filename>`      | Save conversation to `~/.config/headroom/conversations/`   |
+| `/load [filename]`      | Load a saved conversation (no arg lists available files)   |
+| `/copy <n>`             | Copy code block N from the most recent reply to clipboard  |
+| `/clear`                | Wipe conversation history and token counter                |
+| `/clear-screen`         | Clear the terminal screen                                  |
+| `/think [on\|off\|auto]`| Toggle model thinking mid-session                          |
+| `/info`                 | Show model, host, context window, current usage, think state |
+| `/help`                 | Show command list                                          |
+| `/exit`, `/bye`         | Exit                                                       |
+| `Ctrl+C`                | Cancel in-flight response (at prompt: exit)                |
+| `Ctrl+D`                | Exit                                                       |
+
+### Command history and slash completion
+
+Up-arrow recalls entries from previous sessions. History is persisted to
+`~/.config/headroom/history` automatically — no configuration needed.
+
+Slash commands have Tab completion. Type `/` and press Tab to see all
+commands; type a prefix (e.g. `/co`) and Tab to complete it. Tab has no
+effect on ordinary prose input.
+
+> **Note:** every submitted line is written to the history file, including
+> message content. This is fine for a local Ollama setup but worth knowing
+> if you ever point headroom at a remote host.
+
+### Multiline input
+
+Input uses `prompt_toolkit`, so paste-in multi-line blocks work naturally.
+To compose a multi-line message by hand, start and end it with a triple-quote
+(`"""`) — everything between is sent as one message.
 
 ### Status line
 
-After every response you get a context usage indicator:
+After every response you get a context usage indicator with a progress bar
+and generation speed:
 
 ```
-[ctx 4,218/32,768 · 13%]
+████░░░░ 31%  ·  12,345 / 40,000 tokens  ·  42 tok/s
 ```
 
-Dim until 70%, yellow at 70–90%, red above 90%.
+Dim until 70%, yellow at 70–90%, red above 90%. The `tok/s` segment is
+omitted on the first turn after `/clear` or `/load`, when no measurement
+exists yet.
+
+Each assistant turn is prefixed with a dim model-name gutter (e.g.
+`llama3.2:3b ▍`) so it's obvious which model produced which reply.
+Color output honors `NO_COLOR=1` — set it in the environment for plain
+output in pipes or minimal terminals.
 
 ### Save filenames
 
@@ -89,7 +135,7 @@ dots are rejected.
 ```json
 {
   "version": 1,
-  "model": "gemma4:26b",
+  "model": "llama3.2:3b",
   "created_at": "2026-04-18T14:32:00Z",
   "title": "tuesday-debug",
   "messages": [
@@ -122,13 +168,13 @@ Bare `/load` lists the files in `~/.config/headroom/conversations/`.
 
 ```json
 {
-  "default_model": "gemma4:26b",
+  "default_model": "llama3.2:3b",
   "host": "http://localhost:11434"
 }
 ```
 
 **Precedence** (highest wins):
-1. CLI arg (`chat <model>`, `--host`)
+1. CLI arg (`headroom <model>`, `--host`, `--think`)
 2. Environment variable (`OLLAMA_HOST`)
 3. Config file
 4. Built-in defaults
@@ -147,13 +193,14 @@ your machine. It travels over loopback to the local Ollama process and back.
 in `config.json` — your messages are sent to whatever machine that URL points
 at. Double-check before pointing at a remote or cloud Ollama instance.
 
-The only local file headroom writes is `/save` output, which lands in
-`~/.config/headroom/conversations/`. Nothing else is persisted.
+Local files headroom writes: `/save` output in `~/.config/headroom/conversations/`,
+and every submitted prompt line in `~/.config/headroom/history` (for cross-session
+up-arrow recall). No other data is persisted.
 
 ## Token counting
 
-Ollama's upstream API doesn't expose a tokenizer endpoint (PR #12030 is still
-open as of this writing). So context usage is read directly from each turn's
+Ollama's upstream API doesn't expose a tokenizer endpoint ([ollama/ollama#12030](https://github.com/ollama/ollama/pull/12030)
+is still open as of this writing). So context usage is read directly from each turn's
 final chunk: `context_tokens = prompt_eval_count + eval_count`. That's the
 server's own count of the prompt it just processed plus the response it
 generated — authoritative, and correct even after `/load` or cache misses
@@ -167,9 +214,12 @@ holds its prior value and self-corrects on the next completed turn.
 - Mid-conversation model switching
 - Auto-summarization / context compaction
 - System prompt management
-- readline history (up-arrow recall)
 - Multi-conversation / branching
 - Any UI beyond plain terminal output
 
 All deferred on purpose. Ship small, use it for a week, then decide what's
 actually worth adding.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
