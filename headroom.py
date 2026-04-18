@@ -29,6 +29,7 @@ from prompt_toolkit.completion import CompleteEvent, Completer, Completion, Word
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.history import FileHistory
+from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
@@ -770,15 +771,27 @@ def repl(state: ChatState) -> None:
     )
 
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    # Strip prompt_toolkit's default reverse-video styling on the bottom toolbar
+    # so it renders as plain text on the terminal background — matches the
+    # rest of headroom's quiet dim aesthetic instead of looking like a status bar.
+    _prompt_style = Style.from_dict({"bottom-toolbar": "noreverse", "bottom-toolbar.text": "noreverse"})
     session: PromptSession = PromptSession(
         history=FileHistory(str(CONFIG_DIR / "history")),
         completer=_SlashCompleter(),
         complete_while_typing=False,
+        style=_prompt_style,
     )
+
+    def _bottom_toolbar() -> ANSI:
+        pct = (state.context_tokens / state.num_ctx * 100) if state.num_ctx else 0
+        return ANSI(f"{DIM}{state.model} · {pct:.0f}%{RESET}")
 
     while True:
         try:
-            line = session.prompt(ANSI(f"{BOLD}>{RESET} "))
+            line = session.prompt(
+                ANSI(f"{BOLD}>{RESET} "),
+                bottom_toolbar=_bottom_toolbar,
+            )
         except EOFError:
             print()
             return

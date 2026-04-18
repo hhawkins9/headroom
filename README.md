@@ -89,6 +89,12 @@ Each code block is rendered in a syntax-highlighted panel. The panel title
 shows the block number and language (e.g. `[1] python · /copy 1`), so the
 copy command is visible right where you need it.
 
+### Prompt indicator
+
+A dim line below the `> ` input shows the active model and current
+context usage (e.g. `llama3.2:3b · 31%`). Updates live as you switch
+models with `/model` or fill the context window.
+
 ### Command history and slash completion
 
 Up-arrow recalls entries from previous sessions. History is persisted to
