@@ -365,7 +365,7 @@ def repl(state: ChatState) -> None:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        prog="chat",
+        prog="headroom",
         description="Minimal Ollama CLI wrapper with context telemetry.",
     )
     p.add_argument(
