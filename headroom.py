@@ -39,13 +39,17 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 CONVERSATIONS_DIR = CONFIG_DIR / "conversations"
 SAVE_SCHEMA_VERSION = 1
 
-# ANSI colors for the status line
+# ANSI colors for the status line and streaming paths.
+# Rich (used for code panels and the gutter) honors NO_COLOR automatically.
+# Strip these manually so non-Rich messages also go plain when NO_COLOR is set.
 DIM = "\033[2m"
 ITALIC = "\033[3m"
 YELLOW = "\033[33m"
 RED = "\033[31m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
+if os.environ.get("NO_COLOR"):
+    DIM = ITALIC = YELLOW = RED = BOLD = RESET = ""
 
 # Shared Rich console for rendering code blocks. soft_wrap avoids surprise
 # line truncation; panels manage their own width.
@@ -314,9 +318,10 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     spinner = Spinner()
 
     if state.pending_warmup:
-        print(
-            f"{DIM}warming up on loaded conversation — first reply may take a while "
-            f"while the model processes the full history...{RESET}"
+        _console.print(
+            "warming up on loaded conversation — first reply may take a while "
+            "while the model processes the full history...",
+            style="dim",
         )
         state.pending_warmup = False
 
@@ -352,6 +357,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
             if thought:
                 if first_token:
                     spinner.stop()
+                    _console.print(f"{state.model} ▍", style="dim green")
                     first_token = False
                     was_thinking = True
                     print(f"{DIM}{ITALIC}", end="", flush=True)
@@ -361,6 +367,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
             if piece:
                 if first_token:
                     spinner.stop()
+                    _console.print(f"{state.model} ▍", style="dim green")
                     first_token = False
                 elif was_thinking:
                     print(f"{RESET}\n{DIM}---{RESET}\n", flush=True)
@@ -662,9 +669,9 @@ def resolve_model(cli_model: str | None, config: dict[str, Any]) -> str:
 
 
 def repl(state: ChatState) -> None:
-    print(
-        f"{DIM}chat — {state.model} @ {state.host} "
-        f"(ctx {state.num_ctx:,}). /help for commands.{RESET}"
+    _console.print(
+        f"chat — {state.model} @ {state.host} (ctx {state.num_ctx:,}). /help for commands.",
+        style="dim",
     )
 
     session: PromptSession = PromptSession()
@@ -713,7 +720,7 @@ def repl(state: ChatState) -> None:
                 print_info(state)
             elif cmd == "/clear":
                 state.reset()
-                print(f"{DIM}conversation cleared{RESET}")
+                _console.print("conversation cleared", style="dim")
             elif cmd == "/save":
                 do_save(state, arg)
             elif cmd == "/load":
@@ -733,7 +740,7 @@ def repl(state: ChatState) -> None:
                     print(f"{RED}usage: /think [on|off|auto]{RESET}")
                     continue
                 think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
-                print(f"{DIM}think set to {think_val}{RESET}")
+                _console.print(f"think set to {think_val}", style="dim")
             elif cmd == "/exit":
                 raise SystemExit(0)
             else:
