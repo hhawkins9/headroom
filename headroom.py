@@ -65,7 +65,7 @@ _prose_console = Console(highlight=False)
 SLASH_COMMANDS = [
     "/help", "/h", "/info", "/clear", "/clear-screen", "/cls",
     "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think",
-    "/model", "/models", "/exit", "/bye",
+    "/model", "/m", "/models", "/exit", "/bye",
 ]
 
 
@@ -587,7 +587,7 @@ def print_help() -> None:
         "  /clear                clear conversation history and token counter\n"
         "  /clear-screen, /cls   clear the terminal screen\n"
         "  /think [on|off|auto]  toggle model thinking mid-session\n"
-        "  /model [name]         show current model or switch to <name>\n"
+        "  /model, /m [name]     show current model or switch to <name>\n"
         "  /models               list locally available Ollama models\n"
         "  /info                 show model, host, context usage\n"
         "  /help, /h             show this help\n"
@@ -827,14 +827,10 @@ def repl(state: ChatState) -> None:
         complete_while_typing=False,
     )
 
-    def _rprompt() -> ANSI:
-        return ANSI(f"{DIM}{state.model}{RESET}")
-
     while True:
         try:
             line = session.prompt(
                 ANSI(f"{BOLD}>{RESET} "),
-                rprompt=_rprompt,
             )
         except EOFError:
             print()
@@ -898,7 +894,7 @@ def repl(state: ChatState) -> None:
                     continue
                 think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
                 _console.print(f"think set to {think_val}", style="dim")
-            elif cmd == "/model":
+            elif cmd in ("/model", "/m"):
                 do_model(state, arg)
             elif cmd == "/models":
                 do_models(state)
