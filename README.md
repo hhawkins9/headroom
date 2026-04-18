@@ -1,4 +1,4 @@
-# chat
+# headroom
 
 A minimal Python wrapper around Ollama's `/api/chat` endpoint. Adds cumulative
 context telemetry and a few quality-of-life commands, while keeping the
@@ -6,12 +6,16 @@ native-CLI feel.
 
 Single file, stdlib only, no dependencies.
 
+> **Why `headroom` and not `chat`?** macOS ships a `/usr/sbin/chat` binary (a
+> legacy PPP dial-up utility). Naming the command `chat` would shadow it.
+> `headroom` is the project name and the binary name.
+
 ## File locations
 
 This is worth reading once so you don't forget where things live.
 
 **Code (this repo)**: `~/projects/headroom/`
-- `chat.py` — the script
+- `headroom.py` — the script
 - `config.example.json` — template to copy
 - `README.md` — this file
 
@@ -26,8 +30,8 @@ The code and user data are kept separate on purpose. You can blow away
 
 ```bash
 git clone <this repo> ~/projects/headroom
-chmod +x ~/projects/headroom/chat.py
-ln -s ~/projects/headroom/chat.py ~/bin/chat   # or wherever your PATH points
+chmod +x ~/projects/headroom/headroom.py
+ln -s ~/projects/headroom/headroom.py ~/bin/headroom
 
 # Optional: create a config
 mkdir -p ~/.config/headroom
@@ -39,10 +43,10 @@ Ollama must be running (`ollama serve`, or via the desktop app).
 ## Usage
 
 ```bash
-chat                       # launch with the configured default model
-chat gemma4:26b            # launch with a specific model
-chat --host http://box:11434   # point at a different Ollama host
-chat --help
+headroom                       # launch with the configured default model
+headroom gemma4:26b            # launch with a specific model
+headroom --host http://box:11434   # point at a different Ollama host
+headroom --help
 ```
 
 ### REPL commands
