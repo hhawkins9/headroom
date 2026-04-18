@@ -24,7 +24,6 @@ This is worth reading once so you don't forget where things live.
 **User data (never in git)**: `~/.config/headroom/`
 - `config.json` — your actual config (optional; defaults work fine without it)
 - `conversations/` — `/save` output lands here as JSON files
-- `history` — prompt history for cross-session up-arrow recall (written automatically)
 
 The code and user data are kept separate on purpose. You can blow away
 `~/projects/headroom/` and re-clone without losing any saved conversations.
@@ -109,16 +108,12 @@ models with `/model` or fill the context window.
 
 ### Command history and slash completion
 
-Up-arrow recalls entries from previous sessions. History is persisted to
-`~/.config/headroom/history` automatically — no configuration needed.
+Up-arrow recalls previous inputs within the current session. History is
+in-memory only — nothing is written to disk.
 
 Slash commands have Tab completion. Type `/` and press Tab to see all
 commands; type a prefix (e.g. `/co`) and Tab to complete it. Tab has no
 effect on ordinary prose input.
-
-> **Note:** every submitted line is written to the history file, including
-> message content. This is fine for a local Ollama setup but worth knowing
-> if you ever point headroom at a remote host.
 
 ### Multiline input
 

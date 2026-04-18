@@ -28,7 +28,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion, WordCompleter
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI
-from prompt_toolkit.history import FileHistory
+from prompt_toolkit.history import InMemoryHistory
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
@@ -822,7 +822,7 @@ def repl(state: ChatState) -> None:
 
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     session: PromptSession = PromptSession(
-        history=FileHistory(str(CONFIG_DIR / "history")),
+        history=InMemoryHistory(),
         completer=_SlashCompleter(),
         complete_while_typing=False,
     )
