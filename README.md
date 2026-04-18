@@ -10,28 +10,28 @@ Single file, stdlib only, no dependencies.
 
 This is worth reading once so you don't forget where things live.
 
-**Code (this repo)**: `~/projects/chat/`
+**Code (this repo)**: `~/projects/headroom/`
 - `chat.py` — the script
 - `config.example.json` — template to copy
 - `README.md` — this file
 
-**User data (never in git)**: `~/.config/chat/`
+**User data (never in git)**: `~/.config/headroom/`
 - `config.json` — your actual config (optional; defaults work fine without it)
 - `conversations/` — `/save` output lands here as JSON files
 
 The code and user data are kept separate on purpose. You can blow away
-`~/projects/chat/` and re-clone without losing any saved conversations.
+`~/projects/headroom/` and re-clone without losing any saved conversations.
 
 ## Install
 
 ```bash
-git clone <this repo> ~/projects/chat
-chmod +x ~/projects/chat/chat.py
-ln -s ~/projects/chat/chat.py ~/bin/chat   # or wherever your PATH points
+git clone <this repo> ~/projects/headroom
+chmod +x ~/projects/headroom/chat.py
+ln -s ~/projects/headroom/chat.py ~/bin/chat   # or wherever your PATH points
 
 # Optional: create a config
-mkdir -p ~/.config/chat
-cp ~/projects/chat/config.example.json ~/.config/chat/config.json
+mkdir -p ~/.config/headroom
+cp ~/projects/headroom/config.example.json ~/.config/headroom/config.json
 ```
 
 Ollama must be running (`ollama serve`, or via the desktop app).
@@ -49,7 +49,7 @@ chat --help
 
 | Command            | What it does                                          |
 |--------------------|-------------------------------------------------------|
-| `/save <filename>` | Save conversation to `~/.config/chat/conversations/`  |
+| `/save <filename>` | Save conversation to `~/.config/headroom/conversations/`  |
 | `/clear`           | Wipe conversation history and token counter          |
 | `/info`            | Show model, host, context window, current usage       |
 | `/help`            | Show command list                                     |
@@ -75,7 +75,7 @@ Dim until 70%, yellow at 70–90%, red above 90%.
 /save tuesday-debug
 ```
 
-...saves to `~/.config/chat/conversations/tuesday-debug.json`. The `.json`
+...saves to `~/.config/headroom/conversations/tuesday-debug.json`. The `.json`
 extension is appended if you forget it. Path separators (`/`, `\`) and leading
 dots are rejected.
 
@@ -99,7 +99,7 @@ editable in any text editor, future-proofed with a `version` field.
 
 ## Configuration
 
-`~/.config/chat/config.json` is optional. Recognized keys:
+`~/.config/headroom/config.json` is optional. Recognized keys:
 
 ```json
 {
