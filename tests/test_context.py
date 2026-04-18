@@ -232,5 +232,23 @@ class TestInfoOutput(unittest.TestCase):
         self.assertIn("auto", buf.getvalue())
 
 
+class TestStreamerFinishDoesNotEraseLastLine(unittest.TestCase):
+    """Regression: a response ending in prose without a trailing newline must
+    not get its last line wiped by the streamer's finish() teardown."""
+
+    def test_finish_after_unterminated_prose_emits_no_clear_sequence(self):
+        from headroom import CodeBlockStreamer
+        blocks: list[dict[str, str]] = []
+        streamer = CodeBlockStreamer(blocks)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            streamer.feed("the answer is 42.")  # no trailing newline
+            streamer.finish()
+        out = buf.getvalue()
+        self.assertIn("the answer is 42.", out)
+        # \033[K is the erase-to-end-of-line that was wiping the last line.
+        self.assertNotIn("\033[K", out)
+
+
 if __name__ == "__main__":
     unittest.main()

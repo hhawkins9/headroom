@@ -184,8 +184,6 @@ class CodeBlockStreamer:
         if self._in_code:
             # Unclosed fence: render what we have so /copy still works.
             self._render_block()
-        else:
-            self._clear_status()
 
     def _handle_line(self, line: str, terminated: bool) -> None:
         stripped = line.lstrip()
