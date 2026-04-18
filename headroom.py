@@ -236,11 +236,11 @@ def print_info(state: ChatState) -> None:
 def print_help() -> None:
     print(
         "commands:\n"
-        "  /save <filename>   save conversation to ~/.config/chat/conversations/\n"
+        "  /save <filename>   save conversation to ~/.config/headroom/conversations/\n"
         "  /clear             clear conversation history and token counter\n"
+        "  /clear-screen      clear the terminal screen\n"
         "  /info              show model, host, context usage\n"
         "  /help              show this help\n"
-        "  Ctrl+L             clear screen (shell builtin, not a /command)\n"
         "  Ctrl+C             cancel in-flight response / exit at prompt\n"
         "  Ctrl+D             exit"
     )
@@ -353,6 +353,8 @@ def repl(state: ChatState) -> None:
                 print(f"{DIM}conversation cleared{RESET}")
             elif cmd == "/save":
                 do_save(state, arg)
+            elif cmd == "/clear-screen":
+                print("\033[2J\033[H", end="")
             else:
                 print(f"{RED}unknown command: {cmd}{RESET}  (try /help)")
             continue
