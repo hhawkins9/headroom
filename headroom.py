@@ -11,7 +11,9 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -24,6 +26,9 @@ from typing import Any, Iterator
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.formatted_text import ANSI
+from rich.console import Console
+from rich.panel import Panel
+from rich.syntax import Syntax
 
 # ---------- constants ----------
 
@@ -42,6 +47,10 @@ RED = "\033[31m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
 
+# Shared Rich console for rendering code blocks. soft_wrap avoids surprise
+# line truncation; panels manage their own width.
+_console = Console(soft_wrap=True, highlight=False)
+
 # ---------- state ----------
 
 
@@ -56,12 +65,16 @@ class ChatState:
     messages: list[dict[str, str]] = field(default_factory=list)
     context_tokens: int = 0  # authoritative: last turn's prompt_eval_count + eval_count
     pending_warmup: bool = False  # set after /load; first turn pays a full prompt eval
+    # Fenced code blocks extracted from the most recent assistant turn.
+    # Reset at the start of each turn; indexed from 1 by /copy.
+    last_blocks: list[dict[str, str]] = field(default_factory=list)
 
     def reset(self) -> None:
         """Wipe conversation history and token counter. Used by /clear."""
         self.messages = []
         self.context_tokens = 0
         self.pending_warmup = False
+        self.last_blocks = []
 
 
 # ---------- spinner ----------
@@ -89,6 +102,115 @@ class Spinner:
             sys.stdout.write(f"\r{frame}")
             sys.stdout.flush()
             time.sleep(0.08)
+
+
+# ---------- streaming code-block renderer ----------
+
+
+class CodeBlockStreamer:
+    """
+    Line-oriented state machine over the streamed assistant content.
+
+    Prose passes through to stdout as it arrives. When a fenced code block
+    opens (``` or ~~~ at column 0 of a line), tokens are buffered until the
+    matching closing fence, then rendered as a titled Rich Panel with syntax
+    highlighting. Each captured block is appended to `blocks` as
+    {"lang": str, "code": str} for /copy to retrieve later.
+    """
+
+    def __init__(self, blocks: list[dict[str, str]]) -> None:
+        self._buf = ""            # unflushed partial line
+        self._in_code = False
+        self._fence: str | None = None  # "```" or "~~~"
+        self._lang = ""
+        self._code_lines: list[str] = []
+        self.blocks = blocks
+
+    def feed(self, piece: str) -> None:
+        self._buf += piece
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            self._handle_line(line, terminated=True)
+        # When not in a code block, emit any partial trailing text so prose
+        # streams token-by-token. But don't emit a partial line that could
+        # still resolve into a fence opener — hold it until the newline so
+        # the fence detection in _handle_line runs on the complete line.
+        if not self._in_code and self._buf and not self._could_be_fence(self._buf):
+            sys.stdout.write(self._buf)
+            sys.stdout.flush()
+            self._buf = ""
+
+    @staticmethod
+    def _could_be_fence(s: str) -> bool:
+        t = s.lstrip()
+        if not t:
+            return True  # leading whitespace only; a fence could still start
+        return t[0] in ("`", "~")
+
+    def finish(self) -> None:
+        # Flush whatever's left at end-of-stream.
+        if self._buf:
+            self._handle_line(self._buf, terminated=False)
+            self._buf = ""
+        if self._in_code:
+            # Unclosed fence: render what we have so /copy still works.
+            self._render_block()
+        else:
+            self._clear_status()
+
+    def _handle_line(self, line: str, terminated: bool) -> None:
+        stripped = line.lstrip()
+        if not self._in_code:
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                self._fence = stripped[:3]
+                self._lang = stripped[3:].strip()
+                self._in_code = True
+                self._code_lines = []
+                self._write_status()
+                return
+            sys.stdout.write(line)
+            if terminated:
+                sys.stdout.write("\n")
+            sys.stdout.flush()
+            return
+
+        # In a code block.
+        if self._fence and stripped.startswith(self._fence):
+            self._render_block()
+            return
+        self._code_lines.append(line)
+        self._write_status()
+
+    def _write_status(self) -> None:
+        n = len(self.blocks) + 1
+        lang = self._lang or "code"
+        count = len(self._code_lines)
+        noun = "line" if count == 1 else "lines"
+        sys.stdout.write(
+            f"\r\033[K{DIM}⏳ writing code block [{n}] {lang} · {count} {noun}...{RESET}"
+        )
+        sys.stdout.flush()
+
+    def _clear_status(self) -> None:
+        sys.stdout.write("\r\033[K")
+        sys.stdout.flush()
+
+    def _render_block(self) -> None:
+        self._clear_status()
+        code = "\n".join(self._code_lines)
+        n = len(self.blocks) + 1
+        self.blocks.append({"lang": self._lang, "code": code})
+        title = f"[{n}] {self._lang}" if self._lang else f"[{n}] code"
+        lexer = self._lang or "text"
+        try:
+            body = Syntax(code, lexer, theme="ansi_dark", word_wrap=True)
+        except Exception:
+            body = Syntax(code, "text", theme="ansi_dark", word_wrap=True)
+        _console.print(Panel(body, title=title, title_align="left"))
+        self._in_code = False
+        self._fence = None
+        self._lang = ""
+        self._code_lines = []
 
 
 # ---------- http helpers ----------
@@ -173,6 +295,8 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     partial response was received and adds it to history.
     """
     state.messages.append({"role": "user", "content": user_message})
+    state.last_blocks = []
+    streamer = CodeBlockStreamer(state.last_blocks)
 
     payload = {
         "model": state.model,
@@ -242,7 +366,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
                     print(f"{RESET}\n{DIM}---{RESET}\n", flush=True)
                     was_thinking = False
                 assistant_content += piece
-                print(piece, end="", flush=True)
+                streamer.feed(piece)
 
             if chunk.get("done"):
                 prompt_eval_count = chunk.get("prompt_eval_count", 0)
@@ -257,6 +381,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
             resp.close()
         except Exception:
             pass
+        streamer.finish()
 
     # Ensure we end on a newline before the status line.
     if assistant_content and not assistant_content.endswith("\n"):
@@ -307,11 +432,12 @@ def print_help() -> None:
         "commands:\n"
         "  /save <filename>   save conversation to ~/.config/headroom/conversations/\n"
         "  /load [filename]   load a saved conversation (no arg lists files)\n"
+        "  /copy <n>          copy code block N from the most recent reply\n"
         "  /clear             clear conversation history and token counter\n"
         "  /clear-screen      clear the terminal screen\n"
         "  /think [on|off|auto]  toggle model thinking mid-session\n"
         "  /info              show model, host, context usage\n"
-        "  /help              show this help\n"
+        "  /help, /h          show this help\n"
         "  /exit              exit headroom\n"
         "  Ctrl+C             cancel in-flight response / exit at prompt\n"
         "  Ctrl+D             exit"
@@ -433,6 +559,67 @@ def do_load(state: ChatState, raw_name: str) -> None:
     )
 
 
+# ---------- copy ----------
+
+
+def _clipboard_command() -> list[str] | None:
+    """Pick the first available clipboard tool for this platform."""
+    if sys.platform == "darwin" and shutil.which("pbcopy"):
+        return ["pbcopy"]
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+        return ["wl-copy"]
+    if shutil.which("xclip"):
+        return ["xclip", "-selection", "clipboard"]
+    if shutil.which("xsel"):
+        return ["xsel", "--clipboard", "--input"]
+    if sys.platform == "win32" and shutil.which("clip"):
+        return ["clip"]
+    return None
+
+
+def do_copy(state: ChatState, raw_arg: str) -> None:
+    if not state.last_blocks:
+        print(f"{DIM}no code blocks in the most recent reply{RESET}")
+        return
+
+    arg = raw_arg.strip()
+    if not arg:
+        if len(state.last_blocks) == 1:
+            idx = 1
+        else:
+            print(f"{RED}usage: /copy <n>  ({len(state.last_blocks)} blocks available){RESET}")
+            return
+    else:
+        try:
+            idx = int(arg)
+        except ValueError:
+            print(f"{RED}usage: /copy <n>{RESET}")
+            return
+
+    if not 1 <= idx <= len(state.last_blocks):
+        print(f"{RED}no block {idx} (have 1..{len(state.last_blocks)}){RESET}")
+        return
+
+    cmd = _clipboard_command()
+    if cmd is None:
+        print(
+            f"{RED}no clipboard tool found "
+            f"(install pbcopy / wl-copy / xclip / xsel){RESET}"
+        )
+        return
+
+    code = state.last_blocks[idx - 1]["code"]
+    try:
+        subprocess.run(cmd, input=code.encode("utf-8"), check=True)
+    except (subprocess.CalledProcessError, OSError) as e:
+        print(f"{RED}clipboard copy failed: {e}{RESET}")
+        return
+
+    lang = state.last_blocks[idx - 1]["lang"] or "code"
+    lines = code.count("\n") + (0 if code.endswith("\n") else 1) if code else 0
+    print(f"{DIM}copied block {idx} ({lang}, {lines} lines) to clipboard{RESET}")
+
+
 # ---------- config ----------
 
 
@@ -520,7 +707,7 @@ def repl(state: ChatState) -> None:
             cmd = parts[0].lower()
             arg = parts[1] if len(parts) > 1 else ""
 
-            if cmd == "/help":
+            if cmd in ("/help", "/h"):
                 print_help()
             elif cmd == "/info":
                 print_info(state)
@@ -531,6 +718,8 @@ def repl(state: ChatState) -> None:
                 do_save(state, arg)
             elif cmd == "/load":
                 do_load(state, arg)
+            elif cmd == "/copy":
+                do_copy(state, arg)
             elif cmd == "/clear-screen":
                 print("\033[2J\033[H", end="")
             elif cmd == "/think":
