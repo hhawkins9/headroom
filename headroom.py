@@ -241,6 +241,7 @@ def print_help() -> None:
         "  /clear-screen      clear the terminal screen\n"
         "  /info              show model, host, context usage\n"
         "  /help              show this help\n"
+        "  /exit              exit headroom\n"
         "  Ctrl+C             cancel in-flight response / exit at prompt\n"
         "  Ctrl+D             exit"
     )
@@ -355,6 +356,8 @@ def repl(state: ChatState) -> None:
                 do_save(state, arg)
             elif cmd == "/clear-screen":
                 print("\033[2J\033[H", end="")
+            elif cmd == "/exit":
+                raise SystemExit(0)
             else:
                 print(f"{RED}unknown command: {cmd}{RESET}  (try /help)")
             continue
