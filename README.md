@@ -67,19 +67,25 @@ headroom --help
 
 ### REPL commands
 
-| Command                 | What it does                                               |
-|-------------------------|------------------------------------------------------------|
-| `/save <filename>`      | Save conversation to `~/.config/headroom/conversations/`   |
-| `/load [filename]`      | Load a saved conversation (no arg lists available files)   |
-| `/copy <n>`             | Copy code block N from the most recent reply to clipboard  |
-| `/clear`                | Wipe conversation history and token counter                |
-| `/clear-screen`         | Clear the terminal screen                                  |
-| `/think [on\|off\|auto]`| Toggle model thinking mid-session                          |
-| `/info`                 | Show model, host, context window, current usage, think state |
-| `/help`                 | Show command list                                          |
-| `/exit`, `/bye`         | Exit                                                       |
-| `Ctrl+C`                | Cancel in-flight response (at prompt: exit)                |
-| `Ctrl+D`                | Exit                                                       |
+| Command                   | What it does                                               |
+|---------------------------|------------------------------------------------------------|
+| `/save <filename>`, `/sv` | Save conversation to `~/.config/headroom/conversations/`   |
+| `/load [filename]`, `/ld` | Load a saved conversation (no arg lists available files)   |
+| `/copy <n>`, `/cp`        | Copy code block N from the most recent reply to clipboard  |
+| `/clear`                  | Wipe conversation history and token counter                |
+| `/clear-screen`, `/cls`   | Clear the terminal screen                                  |
+| `/think [on\|off\|auto]`  | Toggle model thinking mid-session                          |
+| `/info`                   | Show model, host, context window, current usage, think state |
+| `/help`, `/h`             | Show command list                                          |
+| `/exit`, `/bye`           | Exit                                                       |
+| `Ctrl+C`                  | Cancel in-flight response (at prompt: exit)                |
+| `Ctrl+D`                  | Exit                                                       |
+
+### Code blocks
+
+Each code block is rendered in a syntax-highlighted panel. The panel title
+shows the block number and language (e.g. `[1] python · /copy 1`), so the
+copy command is visible right where you need it.
 
 ### Command history and slash completion
 

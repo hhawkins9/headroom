@@ -59,8 +59,8 @@ if os.environ.get("NO_COLOR"):
 _console = Console(soft_wrap=True, highlight=False)
 
 SLASH_COMMANDS = [
-    "/help", "/h", "/info", "/clear", "/clear-screen",
-    "/save", "/load", "/copy", "/think", "/exit", "/bye",
+    "/help", "/h", "/info", "/clear", "/clear-screen", "/cls",
+    "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think", "/exit", "/bye",
 ]
 
 
@@ -228,7 +228,8 @@ class CodeBlockStreamer:
         code = "\n".join(self._code_lines)
         n = len(self.blocks) + 1
         self.blocks.append({"lang": self._lang, "code": code})
-        title = f"[{n}] {self._lang}" if self._lang else f"[{n}] code"
+        label = self._lang or "code"
+        title = f"[{n}] {label} · /copy {n}"
         lexer = self._lang or "text"
         try:
             body = Syntax(code, lexer, theme="ansi_dark", word_wrap=True)
@@ -481,11 +482,11 @@ def print_info(state: ChatState) -> None:
 def print_help() -> None:
     print(
         "commands:\n"
-        "  /save <filename>      save conversation to ~/.config/headroom/conversations/\n"
-        "  /load [filename]      load a saved conversation (no arg lists files)\n"
-        "  /copy <n>             copy code block N from the most recent reply\n"
+        "  /save, /sv <filename> save conversation to ~/.config/headroom/conversations/\n"
+        "  /load, /ld [filename] load a saved conversation (no arg lists files)\n"
+        "  /copy, /cp <n>        copy code block N from the most recent reply\n"
         "  /clear                clear conversation history and token counter\n"
-        "  /clear-screen         clear the terminal screen\n"
+        "  /clear-screen, /cls   clear the terminal screen\n"
         "  /think [on|off|auto]  toggle model thinking mid-session\n"
         "  /info                 show model, host, context usage\n"
         "  /help, /h             show this help\n"
@@ -770,13 +771,13 @@ def repl(state: ChatState) -> None:
             elif cmd == "/clear":
                 state.reset()
                 _console.print("conversation cleared", style="dim")
-            elif cmd == "/save":
+            elif cmd in ("/save", "/sv"):
                 do_save(state, arg)
-            elif cmd == "/load":
+            elif cmd in ("/load", "/ld"):
                 do_load(state, arg)
-            elif cmd == "/copy":
+            elif cmd in ("/copy", "/cp"):
                 do_copy(state, arg)
-            elif cmd == "/clear-screen":
+            elif cmd in ("/clear-screen", "/cls"):
                 print("\033[2J\033[H", end="")
             elif cmd == "/think":
                 if arg.lower() in ("on", "true", "1"):
