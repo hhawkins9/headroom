@@ -75,7 +75,7 @@ headroom --help
 | `/clear`                  | Wipe conversation history and token counter                |
 | `/clear-screen`, `/cls`   | Clear the terminal screen                                  |
 | `/think [on\|off\|auto]`  | Toggle model thinking mid-session                          |
-| `/model [name]`           | Show current model, or switch to `name` mid-conversation   |
+| `/model [name]`, `/m`     | Show current model, or switch to `name` mid-conversation   |
 | `/models`                 | List locally available Ollama models                       |
 | `/info`                   | Show model, host, context window, current usage, think state |
 | `/help`, `/h`             | Show command list                                          |
