@@ -6,3 +6,9 @@ __pycache__/
 .env
 conversations/
 config.json
+
+# Test artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
