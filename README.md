@@ -1,14 +1,22 @@
 # headroom
 
-A minimal Python wrapper around Ollama's `/api/chat` endpoint. Adds cumulative
-context telemetry and a few quality-of-life commands, while keeping the
-native-CLI feel.
+A terminal chat front-end for **Gemma 4 on Ollama**. Built around a single
+local model family — the default is `gemma4:26b`, and custom variants built
+from a Gemma 4 Modelfile (different system prompts, `num_ctx`, sampling
+defaults, etc.) are first-class. Adds cumulative context telemetry and a few
+quality-of-life commands on top of Ollama's `/api/chat`.
 
-Single file, with `rich` and `prompt_toolkit` for terminal UI.
+Single Python file, with `rich` and `prompt_toolkit` for terminal UI.
+
+Other Ollama models will still run — nothing in the code is Gemma-specific —
+but the defaults, examples, and the workflow this README describes all assume
+Gemma 4 and Gemma 4 Modelfile variants.
 
 > **Why `headroom` and not `chat`?** macOS ships a `/usr/sbin/chat` binary (a
 > legacy PPP dial-up utility). Naming the command `chat` would shadow it.
-> `headroom` is the project name and the binary name.
+> `headroom` is the project name and the binary name. The *headroom* itself
+> is the unused portion of Gemma 4's context window — the status line tells
+> you how much you have left before the next turn pushes you over.
 
 ## File locations
 
@@ -30,7 +38,7 @@ The code and user data are kept separate on purpose. You can blow away
 
 ## Install
 
-Requires Python 3.10+ and Ollama 0.21+.
+Requires Python 3.10+, Ollama 0.21+, and a local Gemma 4 model.
 
 ```bash
 git clone <this repo> ~/projects/headroom
@@ -41,12 +49,39 @@ chmod +x headroom.py
 # Put it on your PATH (adjust target dir to taste):
 ln -s "$PWD/headroom.py" ~/bin/headroom   # or /usr/local/bin, ~/.local/bin, etc.
 
+# Pull the default Gemma 4 model (or any size that fits your machine):
+ollama pull gemma4:26b
+
 # Optional: create a config
 mkdir -p ~/.config/headroom
 cp config.example.json ~/.config/headroom/config.json
 ```
 
 Ollama must be running (`ollama serve`, or via the desktop app).
+
+### Gemma 4 Modelfile variants
+
+The point of this tool is to live with a small collection of Gemma 4 variants
+that you've tuned for different jobs — a terse one, a long-context one, one
+with a domain-specific system prompt, etc. Build them with a Modelfile:
+
+```
+# Modelfile.terse
+FROM gemma4:26b
+SYSTEM "Answer in as few words as possible. No preamble, no caveats."
+PARAMETER num_ctx 16384
+PARAMETER temperature 0.3
+```
+
+```bash
+ollama create gemma4-terse -f Modelfile.terse
+headroom gemma4-terse
+```
+
+Switch between variants mid-session with `/model <name>`; `/models` lists
+everything Ollama has locally. headroom queries `/api/show` on each switch
+to pick up the variant's declared `num_ctx`, so the status line and
+headroom meter track the right window automatically.
 
 ### Running tests
 
@@ -57,10 +92,10 @@ python -m pytest tests/ -x -q
 ## Usage
 
 ```bash
-headroom                       # launch with the configured default model
-headroom llama3.2:3b            # launch with a specific model
+headroom                           # launch with the configured default (gemma4:26b)
+headroom gemma4-terse              # launch with a specific Gemma 4 variant
 headroom --host http://box:11434   # point at a different Ollama host
-headroom --think true          # force thinking on (or false to disable)
+headroom --think true              # force thinking on (or false to disable)
 headroom --help
 ```
 
@@ -74,8 +109,8 @@ headroom --help
 | `/clear`                  | Wipe conversation history and token counter                |
 | `/clear-screen`, `/cls`   | Clear the terminal screen                                  |
 | `/think [on\|off\|auto]`  | Toggle model thinking mid-session                          |
-| `/model [name]`, `/m`     | Show current model, or switch to `name` mid-conversation   |
-| `/models`                 | List locally available Ollama models                       |
+| `/model [name]`, `/m`     | Show current variant, or switch to `name` mid-conversation |
+| `/models`                 | List locally available Ollama models (Gemma 4 and others)  |
 | `/info`                   | Show model, host, context window, current usage, think state |
 | `/help`, `/h`             | Show command list                                          |
 | `/exit`, `/bye`           | Exit                                                       |
@@ -102,9 +137,9 @@ copy command is visible right where you need it.
 
 ### Prompt indicator
 
-A dim line below the `> ` input shows the active model and current
-context usage (e.g. `llama3.2:3b · 31%`). Updates live as you switch
-models with `/model` or fill the context window.
+A dim line below the `> ` input shows the active variant and current
+context usage (e.g. `gemma4-terse · 31%`). Updates live as you switch
+variants with `/model` or fill the context window.
 
 ### Command history and slash completion
 
@@ -135,7 +170,8 @@ omitted on the first turn after `/clear` or `/load`, when no measurement
 exists yet.
 
 Each assistant turn is prefixed with a dim model-name gutter (e.g.
-`llama3.2:3b ▍`) so it's obvious which model produced which reply.
+`gemma4:26b ────────────────`) so it's obvious which Gemma 4 variant
+produced which reply — useful when you `/model`-swap mid-conversation.
 Color output honors `NO_COLOR=1` — set it in the environment for plain
 output in pipes or minimal terminals.
 
@@ -156,7 +192,7 @@ dots are rejected.
 ```json
 {
   "version": 1,
-  "model": "llama3.2:3b",
+  "model": "gemma4:26b",
   "created_at": "2026-04-18T14:32:00Z",
   "title": "tuesday-debug",
   "messages": [
@@ -177,9 +213,11 @@ the `version` field guards against schema drift.
 
 `/load` refuses to run if the current conversation is non-empty — run `/clear`
 first. It validates the schema version and message shape before touching state,
-and warns if the file was saved with a different model than the current session.
-The token counter resets to 0 and self-corrects on the next live response
-(Ollama's `prompt_eval_count` reports the true context size).
+and warns if the file was saved with a different variant than the current
+session (tokenization and context sizes may differ between Gemma 4 Modelfile
+variants, so the warning is worth heeding). The token counter resets to 0 and
+self-corrects on the next live response (Ollama's `prompt_eval_count` reports
+the true context size).
 
 Bare `/load` lists the files in `~/.config/headroom/conversations/`.
 
@@ -189,11 +227,14 @@ Bare `/load` lists the files in `~/.config/headroom/conversations/`.
 
 ```json
 {
-  "default_model": "llama3.2:3b",
+  "default_model": "gemma4:26b",
   "host": "http://localhost:11434",
   "render_markdown": true
 }
 ```
+
+Set `default_model` to whichever Gemma 4 variant you reach for most — the
+base `gemma4:26b`, or a custom Modelfile build like `gemma4-terse`.
 
 **Precedence** (highest wins):
 1. CLI arg (`headroom <model>`, `--host`, `--think`)
@@ -215,9 +256,9 @@ your machine. It travels over loopback to the local Ollama process and back.
 in `config.json` — your messages are sent to whatever machine that URL points
 at. Double-check before pointing at a remote or cloud Ollama instance.
 
-Local files headroom writes: `/save` output in `~/.config/headroom/conversations/`,
-and every submitted prompt line in `~/.config/headroom/history` (for cross-session
-up-arrow recall). No other data is persisted.
+Local files headroom writes: `/save` output in `~/.config/headroom/conversations/`.
+Nothing else is persisted — prompt history is in-memory only and dies with the
+session.
 
 ## Token counting
 
@@ -234,9 +275,11 @@ holds its prior value and self-corrects on the next completed turn.
 ## Design non-goals (for v1)
 
 - Auto-summarization / context compaction
-- System prompt management
+- In-app system prompt management (use a Gemma 4 Modelfile + `SYSTEM` line)
 - Multi-conversation / branching
 - Any UI beyond plain terminal output
+- Multi-provider support (OpenAI, Anthropic, etc.) — this is an Ollama /
+  Gemma 4 tool on purpose
 
 All deferred on purpose. Ship small, use it for a week, then decide what's
 actually worth adding.
