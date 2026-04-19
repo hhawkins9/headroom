@@ -20,10 +20,9 @@ Gemma 4 and Gemma 4 Modelfile variants.
 
 ## File locations
 
-This is worth reading once so you don't forget where things live.
+Worth reading once — headroom splits code and user data across two locations.
 
-**Code (this repo)**: wherever you cloned it (the examples below use
-`~/projects/headroom/` — pick anything)
+**Code (this repo)**: wherever you cloned it
 - `headroom.py` — the script
 - `config.example.json` — template to copy
 - `requirements.txt` — `rich` and `prompt_toolkit`
@@ -34,15 +33,15 @@ This is worth reading once so you don't forget where things live.
 - `conversations/` — `/save` output lands here as JSON files
 
 The code and user data are kept separate on purpose. You can blow away
-`~/projects/headroom/` and re-clone without losing any saved conversations.
+the cloned repo and re-clone without losing any saved conversations.
 
 ## Install
 
 Requires Python 3.10+, Ollama 0.21+, and a local Gemma 4 model.
 
 ```bash
-git clone <this repo> ~/projects/headroom
-cd ~/projects/headroom
+git clone <this repo> headroom
+cd headroom
 pip install -r requirements.txt
 chmod +x headroom.py
 
@@ -62,8 +61,8 @@ Ollama must be running (`ollama serve`, or via the desktop app).
 ### Gemma 4 Modelfile variants
 
 The point of this tool is to live with a small collection of Gemma 4 variants
-that you've tuned for different jobs — a terse one, a long-context one, one
-with a domain-specific system prompt, etc. Build them with a Modelfile:
+tuned for different jobs — a terse one, a long-context one, one with a
+domain-specific system prompt, etc. Build them with a Modelfile:
 
 ```
 # Modelfile.terse
@@ -94,7 +93,7 @@ python -m pytest tests/ -x -q
 ```bash
 headroom                           # launch with the configured default (gemma4:26b)
 headroom gemma4-terse              # launch with a specific Gemma 4 variant
-headroom --host http://box:11434   # point at a different Ollama host
+headroom --host http://remote-host:11434   # point at a different Ollama host
 headroom --think true              # force thinking on (or false to disable)
 headroom --help
 ```
@@ -281,8 +280,7 @@ holds its prior value and self-corrects on the next completed turn.
 - Multi-provider support (OpenAI, Anthropic, etc.) — this is an Ollama /
   Gemma 4 tool on purpose
 
-All deferred on purpose. Ship small, use it for a week, then decide what's
-actually worth adding.
+All deferred on purpose — the goal is a small, focused tool.
 
 ## License
 
