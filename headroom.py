@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chat — a minimal Ollama CLI wrapper with context telemetry.
+headroom — a terminal chat client for Gemma 4 on Ollama, with context telemetry.
 
 Single-file. Requires prompt_toolkit for paste-aware input. See README.md for details.
 """
@@ -915,7 +915,7 @@ def repl(state: ChatState) -> None:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="headroom",
-        description="Minimal Ollama CLI wrapper with context telemetry.",
+        description="Terminal chat client for Gemma 4 on Ollama, with context telemetry.",
     )
     p.add_argument(
         "model",
