@@ -170,6 +170,7 @@ class CodeBlockStreamer:
                 refresh_per_second=12,
                 vertical_overflow="visible",
                 console=_prose_console,
+                screen=_prose_console.is_terminal,
             )
             self._live.start()
 
@@ -181,15 +182,29 @@ class CodeBlockStreamer:
             last = self._prose_buffer.rsplit("\n", 1)[-1]
             if last and all(c in "-*_ " for c in last) and any(c in "-*_" for c in last):
                 return
-            self._live.update(Markdown(self._prose_buffer))
+            self._live.update(Markdown(self._tail_for_viewport()))
+
+    def _tail_for_viewport(self) -> str:
+        # Alt-screen Live can't overflow, so slice the buffer to the last
+        # viewport-sized chunk of source lines to keep the tail visible while
+        # streaming. Full buffer is still committed on close.
+        height = _prose_console.size.height
+        max_lines = max(4, height - 4)
+        lines = self._prose_buffer.split("\n")
+        if len(lines) <= max_lines:
+            return self._prose_buffer
+        return "\n".join(lines[-max_lines:])
 
     def _close_live(self) -> None:
-        if self._live is not None:
-            if self._prose_buffer:
-                self._live.update(Markdown(self._prose_buffer))
-            self._live.stop()
-            self._live = None
-            self._prose_buffer = ""
+        if self._live is None:
+            return
+        live, self._live = self._live, None
+        buffer, self._prose_buffer = self._prose_buffer, ""
+        try:
+            live.stop()
+        finally:
+            if buffer:
+                _prose_console.print(Markdown(buffer))
 
     def feed(self, piece: str) -> None:
         self._buf += piece
