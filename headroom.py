@@ -482,7 +482,8 @@ def stream_chat(state: ChatState, user_message: str) -> None:
             if thought:
                 if first_token:
                     spinner.stop()
-                    _console.print(f"{state.model} ▍", style="dim green")
+                    trail = "─" * max(1, _console.width - len(state.model) - 3)
+                    _console.print(f"{state.model} {trail}", style="dim green")
                     first_token = False
                     was_thinking = True
                     print(f"{DIM}{ITALIC}", end="", flush=True)
@@ -492,7 +493,8 @@ def stream_chat(state: ChatState, user_message: str) -> None:
             if piece:
                 if first_token:
                     spinner.stop()
-                    _console.print(f"{state.model} ▍", style="dim green")
+                    trail = "─" * max(1, _console.width - len(state.model) - 3)
+                    _console.print(f"{state.model} {trail}", style="dim green")
                     first_token = False
                 elif was_thinking:
                     print(f"{RESET}\n{DIM}---{RESET}\n", flush=True)
