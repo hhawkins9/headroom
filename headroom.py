@@ -94,8 +94,9 @@ class ChatState:
     messages: list[dict[str, str]] = field(default_factory=list)
     context_tokens: int = 0  # authoritative: last turn's prompt_eval_count + eval_count
     pending_warmup: bool = False  # set after /load; first turn pays a full prompt eval
-    # Fenced code blocks extracted from the most recent assistant turn.
-    # Reset at the start of each turn; indexed from 1 by /copy.
+    # Fenced code blocks extracted from assistant replies this session.
+    # Accumulates across turns; indexed from 1 by /copy. Cleared by /clear
+    # and when loading a saved conversation.
     last_blocks: list[dict[str, str]] = field(default_factory=list)
     last_eval_count: int = 0
     last_eval_duration_ns: int = 0
@@ -438,7 +439,6 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     partial response was received and adds it to history.
     """
     state.messages.append({"role": "user", "content": user_message})
-    state.last_blocks = []
     streamer = CodeBlockStreamer(state.last_blocks, render_markdown=state.render_markdown)
 
     payload = {
@@ -600,7 +600,7 @@ def print_help() -> None:
         "commands:\n"
         "  /save, /sv <filename> save conversation to ~/.config/headroom/conversations/\n"
         "  /load, /ld [filename] load a saved conversation (no arg lists files)\n"
-        "  /copy, /cp <n>        copy code block N from the most recent reply\n"
+        "  /copy, /cp <n>        copy code block N from this session\n"
         "  /clear                clear conversation history and token counter\n"
         "  /clear-screen, /cls   clear the terminal screen\n"
         "  /think [on|off|auto]  toggle model thinking mid-session\n"
