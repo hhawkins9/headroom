@@ -80,7 +80,11 @@ headroom gemma4-terse
 Switch between variants mid-session with `/model <name>`; `/models` lists
 everything Ollama has locally. headroom queries `/api/show` on each switch
 to pick up the variant's declared `num_ctx`, so the status line and
-headroom meter track the right window automatically.
+headroom meter track the right window automatically. Conversation history
+carries over across the switch — useful for handoff workflows (draft on a
+small model, polish on a larger one). The switch notice reports how many
+messages and tokens are being carried; run `/clear` first if you want a
+fresh start on the new model.
 
 ### Running tests
 

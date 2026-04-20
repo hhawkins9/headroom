@@ -454,7 +454,13 @@ def do_model(state: ChatState, raw_arg: str) -> None:
         )
     state.model = name
     state.num_ctx = new_ctx
-    _console.print(f"switched to {name}  ({new_ctx:,} ctx)", style="dim")
+    n_msgs = len(state.messages)
+    if n_msgs:
+        noun = "message" if n_msgs == 1 else "messages"
+        carry = f"keeping {n_msgs} {noun} / {state.context_tokens:,} tokens — /clear to reset"
+        _console.print(f"switched to {name}  ({new_ctx:,} ctx — {carry})", style="dim")
+    else:
+        _console.print(f"switched to {name}  ({new_ctx:,} ctx)", style="dim")
 
 
 def do_models(state: ChatState) -> None:
