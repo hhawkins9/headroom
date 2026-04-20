@@ -31,6 +31,7 @@ from prompt_toolkit.completion import CompleteEvent, Completer, Completion, Word
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
@@ -632,7 +633,8 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         # Nothing got generated — roll back the user message so history stays clean.
         state.messages.pop()
 
-    print(render_status_line(state))
+    if not sys.stdout.isatty():
+        print(render_status_line(state))
 
 
 # ---------- display ----------
@@ -665,6 +667,35 @@ def render_status_line(state: ChatState) -> str:
         toks_per_sec = state.last_eval_count / (state.last_eval_duration_ns / 1e9)
         toks_seg = f"  ·  {toks_per_sec:.0f} tok/s"
     return f"{color}{bar} {pct:.0f}%  ·  {used:,} / {total:,} tokens{toks_seg}{RESET}"
+
+
+def render_toolbar(state: ChatState) -> ANSI:
+    """Return the context readout as prompt_toolkit ANSI for use as bottom_toolbar."""
+    used = state.context_tokens
+    total = state.num_ctx
+    pct = (used / total * 100) if total else 0
+    if pct >= 90:
+        color = RED
+    elif pct >= 70:
+        color = YELLOW
+    else:
+        color = DIM
+    bar = _ctx_bar(pct)
+    toks_seg = ""
+    if state.last_eval_duration_ns > 0 and state.last_eval_count > 0:
+        toks_per_sec = state.last_eval_count / (state.last_eval_duration_ns / 1e9)
+        toks_seg = f"  ·  {toks_per_sec:.0f} tok/s"
+
+    cols = shutil.get_terminal_size().columns
+    if cols >= 60:
+        content = f"{color}{bar} {pct:.0f}%  ·  {used:,} / {total:,} tokens{toks_seg}{RESET}"
+    elif cols >= 40:
+        content = f"{color}{bar} {pct:.0f}%  ·  {used:,} / {total:,} tokens{RESET}"
+    else:
+        content = f"{color}{bar} {pct:.0f}%{RESET}"
+
+    rule = f"{DIM}{'─' * cols}{RESET}"
+    return ANSI(f"{rule}\n{content}")
 
 
 def print_info(state: ChatState) -> None:
@@ -937,6 +968,8 @@ def repl(state: ChatState) -> None:
         history=InMemoryHistory(),
         completer=_SlashCompleter(),
         complete_while_typing=False,
+        bottom_toolbar=lambda: render_toolbar(state),
+        style=Style.from_dict({"bottom-toolbar": "noreverse"}),
     )
 
     while True:
