@@ -58,6 +58,20 @@ RESET = "\033[0m"
 if os.environ.get("NO_COLOR"):
     DIM = ITALIC = YELLOW = RED = BOLD = RESET = ""
 
+# ---------- sanitization ----------
+
+_CONTROL_RE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]"              # CSI (most ANSI sequences)
+    r"|\x1b\][^\x07]*(?:\x07|\x1b\\)"       # OSC (hyperlinks, titles)
+    r"|\x1b[@-Z\\-_]"                        # other ESC sequences
+    r"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"   # C0 minus \t \n \r
+    r"|[\x80-\x9f]",                         # C1
+)
+
+
+def _strip_controls(s: str) -> str:
+    return _CONTROL_RE.sub("", s)
+
 # Unconditionally reset terminal reporting modes on exit. Libraries in the
 # stack (prompt_toolkit, Rich Live alt-screen) can leave focus reporting
 # (\033[?1004h) or mouse tracking enabled if teardown is skipped — SIGTERM,
@@ -557,7 +571,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
 
             msg = chunk.get("message") or {}
 
-            thought = msg.get("thinking", "")
+            thought = _strip_controls(msg.get("thinking", ""))
             if thought:
                 if first_token:
                     spinner.stop()
@@ -568,7 +582,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
                     print(f"{DIM}{ITALIC}", end="", flush=True)
                 print(thought, end="", flush=True)
 
-            piece = msg.get("content", "")
+            piece = _strip_controls(msg.get("content", ""))
             if piece:
                 if first_token:
                     spinner.stop()
@@ -786,6 +800,11 @@ def do_load(state: ChatState, raw_name: str) -> None:
             f"current is {state.model!r}. Tokenization and context sizes may differ.{RESET}"
         )
 
+    messages = [
+        {"role": m["role"], "content": _strip_controls(m["content"])}
+        for m in messages
+    ]
+
     state.reset()
     state.messages = messages
     state.pending_warmup = True
@@ -873,19 +892,29 @@ def load_config() -> dict[str, Any]:
         return {}
 
 
+def _normalize_host(raw: str) -> str:
+    h = raw.strip()
+    if not h:
+        raise ValueError("host is empty")
+    if "://" not in h:
+        h = f"http://{h}"
+    scheme = h.split("://", 1)[0].lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"unsupported host scheme {scheme!r} (use http or https)")
+    return scheme + h[len(scheme):]
+
+
 def resolve_host(cli_host: str | None, config: dict[str, Any]) -> str:
     # Precedence: CLI arg > env var > config file > default
     if cli_host:
-        return cli_host
-    env_host = os.environ.get("OLLAMA_HOST")
-    if env_host:
-        # OLLAMA_HOST can be bare "host:port" — normalize to a URL.
-        if not env_host.startswith(("http://", "https://")):
-            env_host = f"http://{env_host}"
-        return env_host
-    if "host" in config:
-        return config["host"]
-    return DEFAULT_HOST
+        raw = cli_host
+    elif os.environ.get("OLLAMA_HOST"):
+        raw = os.environ["OLLAMA_HOST"]
+    elif "host" in config:
+        raw = config["host"]
+    else:
+        return DEFAULT_HOST
+    return _normalize_host(raw)
 
 
 def resolve_model(cli_model: str | None, config: dict[str, Any]) -> str | None:
@@ -1028,7 +1057,11 @@ def main() -> None:
 
     args = parse_args()
     config = load_config()
-    host = resolve_host(args.host, config)
+    try:
+        host = resolve_host(args.host, config)
+    except ValueError as e:
+        print(f"Error: invalid host: {e}", file=sys.stderr)
+        sys.exit(1)
     model = resolve_model(args.model, config)
 
     if not model:
