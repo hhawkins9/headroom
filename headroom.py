@@ -8,6 +8,7 @@ Single-file. Requires prompt_toolkit for paste-aware input. See README.md for de
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import re
@@ -55,6 +56,45 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 if os.environ.get("NO_COLOR"):
     DIM = ITALIC = YELLOW = RED = BOLD = RESET = ""
+
+# Unconditionally reset terminal reporting modes on exit. Libraries in the
+# stack (prompt_toolkit, Rich Live alt-screen) can leave focus reporting
+# (\033[?1004h) or mouse tracking enabled if teardown is skipped — SIGTERM,
+# SIGHUP, closed terminal tab — which makes the shell echo escape bytes as
+# keystrokes and breaks scrollback/selection. SIGINT is deliberately not
+# trapped; prompt_toolkit and stream_chat manage Ctrl+C.
+_TERMINAL_RESET = (
+    "\033[?1004l"   # focus reporting off
+    "\033[?1000l"   # X10 mouse off
+    "\033[?1002l"   # cell-motion mouse off
+    "\033[?1003l"   # all-motion mouse off
+    "\033[?1006l"   # SGR mouse encoding off
+    "\033[?1049l"   # exit alt-screen
+)
+
+
+def _restore_terminal() -> None:
+    try:
+        sys.stdout.write(_TERMINAL_RESET)
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
+atexit.register(_restore_terminal)
+
+
+def _handle_fatal_signal(signum: int, _frame: Any) -> None:
+    _restore_terminal()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+for _sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+    try:
+        signal.signal(_sig, _handle_fatal_signal)
+    except (ValueError, OSError):
+        pass
 
 # Shared Rich console for rendering code blocks. soft_wrap avoids surprise
 # line truncation; panels manage their own width.
