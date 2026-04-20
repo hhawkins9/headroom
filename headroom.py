@@ -281,10 +281,15 @@ class CodeBlockStreamer:
             return False
         ch = t[0]
         run = len(t) - len(t.lstrip(ch))
-        # A fence needs 3 of the same char at line start. Keep holding only
-        # while we haven't yet ruled that out: run <3 and nothing else after.
-        # Once we see a non-fence char (e.g. `h for inline code) let it stream.
-        return run < 3 and run == len(t)
+        # Hold if this is a real fence opener (3+ of the same char, possibly
+        # followed by a language tag like ```python) — we need the newline
+        # before _handle_line can switch into code mode. Also hold while the
+        # leading run is still growing with nothing else after it. Only
+        # release when we see a non-fence char before hitting 3 (inline code
+        # like `word` at line start).
+        if run >= 3:
+            return True
+        return run == len(t)
 
     def finish(self) -> None:
         # Flush whatever's left at end-of-stream.
