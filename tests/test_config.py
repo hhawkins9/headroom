@@ -42,8 +42,8 @@ class TestResolveModel(unittest.TestCase):
     def test_config_beats_default(self):
         self.assertEqual(resolve_model(None, {"default_model": "cfg:1"}), "cfg:1")
 
-    def test_default(self):
-        self.assertEqual(resolve_model(None, {}), headroom.DEFAULT_MODEL)
+    def test_no_model_returns_none(self):
+        self.assertIsNone(resolve_model(None, {}))
 
 
 class TestLoadConfig(unittest.TestCase):
