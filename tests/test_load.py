@@ -164,6 +164,18 @@ class TestLoad(unittest.TestCase):
         out = self._load(state, "a")
         self.assertNotIn("warning", out)
 
+    def test_load_clears_stale_blocks_and_eval_state(self):
+        self._write("a.json", _valid_payload())
+        state = _state()
+        # Seed stale session state that load must clear
+        state.last_blocks = [{"lang": "py", "code": "stale"}]
+        state.last_eval_count = 42
+        state.last_eval_duration_ns = 999
+        self._load(state, "a")
+        self.assertEqual(state.last_blocks, [])
+        self.assertEqual(state.last_eval_count, 0)
+        self.assertEqual(state.last_eval_duration_ns, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

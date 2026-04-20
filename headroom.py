@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import http.client
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -39,7 +40,7 @@ from rich.syntax import Syntax
 # ---------- constants ----------
 
 DEFAULT_HOST = "http://localhost:11434"
-DEFAULT_MODEL = "gemma4:26b"
+DEFAULT_MODEL = "gemma4:31b"  # used only as the parse_args help string fallback
 CONFIG_DIR = Path.home() / ".config" / "headroom"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 CONVERSATIONS_DIR = CONFIG_DIR / "conversations"
@@ -430,7 +431,7 @@ def get_model_context_window(host: str, model: str) -> int:
         if e.code == 404:
             print(
                 f"Error: model '{model}' not found locally.\n"
-                f"  Run `ollama pull {model}` first, or pass a different model name.",
+                f"  Run `ollama pull {model}` first, or update 'default_model' in {CONFIG_FILE}.",
                 file=sys.stderr,
             )
             sys.exit(1)
@@ -589,6 +590,9 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         spinner.stop()
         interrupted = True
         print(f"{RESET}\n{DIM}[interrupted]{RESET}")
+    except (urllib.error.URLError, ConnectionError, http.client.IncompleteRead) as e:
+        spinner.stop()
+        print(f"{RESET}\n{RED}error: stream interrupted: {e}{RESET}", file=sys.stderr)
     finally:
         try:
             resp.close()
@@ -782,9 +786,8 @@ def do_load(state: ChatState, raw_name: str) -> None:
             f"current is {state.model!r}. Tokenization and context sizes may differ.{RESET}"
         )
 
+    state.reset()
     state.messages = messages
-    # Token count is unknown until the next live turn updates it authoritatively.
-    state.context_tokens = 0
     state.pending_warmup = True
     print(
         f"{DIM}loaded {len(messages)} messages from {path}. "
@@ -885,10 +888,10 @@ def resolve_host(cli_host: str | None, config: dict[str, Any]) -> str:
     return DEFAULT_HOST
 
 
-def resolve_model(cli_model: str | None, config: dict[str, Any]) -> str:
+def resolve_model(cli_model: str | None, config: dict[str, Any]) -> str | None:
     if cli_model:
         return cli_model
-    return config.get("default_model", DEFAULT_MODEL)
+    return config.get("default_model")
 
 
 # ---------- repl ----------
@@ -1027,6 +1030,14 @@ def main() -> None:
     config = load_config()
     host = resolve_host(args.host, config)
     model = resolve_model(args.model, config)
+
+    if not model:
+        print(
+            f"Error: no model specified.\n"
+            f"  Set 'default_model' in {CONFIG_FILE}, or pass a model name as an argument.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     check_ollama_alive(host)
     num_ctx = get_model_context_window(host, model)
