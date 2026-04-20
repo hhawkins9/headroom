@@ -217,11 +217,16 @@ class CodeBlockStreamer:
 
     def _update_live(self) -> None:
         if self._live is not None:
-            # Hold update if the partial last line is only thematic-break chars
-            # (-*_ and spaces). A line like "- " or "--" could flash as a rule
-            # until real content arrives. Resume updating the instant it doesn't.
+            # Hold only if the partial last line could still resolve into a
+            # thematic break (3+ of one of -/*/_). Mixed markers like "- **"
+            # can't, so they must stream — otherwise bold-in-list stalls.
             last = self._prose_buffer.rsplit("\n", 1)[-1]
-            if last and all(c in "-*_ " for c in last) and any(c in "-*_" for c in last):
+            compact = last.replace(" ", "")
+            if (
+                len(compact) >= 2
+                and compact[0] in "-*_"
+                and all(c == compact[0] for c in compact)
+            ):
                 return
             self._live.update(Markdown(self._tail_for_viewport()))
 
@@ -272,7 +277,14 @@ class CodeBlockStreamer:
         t = s.lstrip()
         if not t:
             return True  # leading whitespace only; a fence could still start
-        return t[0] in ("`", "~")
+        if t[0] not in ("`", "~"):
+            return False
+        ch = t[0]
+        run = len(t) - len(t.lstrip(ch))
+        # A fence needs 3 of the same char at line start. Keep holding only
+        # while we haven't yet ruled that out: run <3 and nothing else after.
+        # Once we see a non-fence char (e.g. `h for inline code) let it stream.
+        return run < 3 and run == len(t)
 
     def finish(self) -> None:
         # Flush whatever's left at end-of-stream.
