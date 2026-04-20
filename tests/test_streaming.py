@@ -82,6 +82,27 @@ class TestConnectionFailure(unittest.TestCase):
         self.assertEqual(state.context_tokens, 0)
 
 
+class TestMidStreamNetworkFailure(unittest.TestCase):
+    def test_url_error_mid_stream_returns_to_repl(self):
+        state = _state()
+
+        class FailingStream:
+            def __iter__(self):
+                yield json.dumps({"message": {"content": "par"}, "done": False}).encode() + b"\n"
+                raise urllib.error.URLError("connection reset")
+
+            def close(self):
+                pass
+
+        with mock.patch.object(headroom, "_http_post", return_value=FailingStream()):
+            with redirect_stdout(io.StringIO()):
+                with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    stream_chat(state, "hi")
+                    self.assertIn("stream interrupted", stderr.getvalue())
+        # Partial content is kept in history
+        self.assertEqual(state.messages[-1]["content"], "par")
+
+
 class TestSpinnerLifecycle(unittest.TestCase):
     def test_spinner_thread_stops_on_completion(self):
         state = _state()
