@@ -13,3 +13,4 @@ plans/
 .coverage
 htmlcov/
 .tox/
+docs/

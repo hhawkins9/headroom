@@ -34,8 +34,6 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.shortcuts import clear as _pt_clear
 from prompt_toolkit.styles import Style
 from rich.console import Console
-from rich.live import Live
-from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.syntax import Syntax
 
@@ -135,8 +133,6 @@ for _sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
 # Shared Rich console for rendering code blocks. soft_wrap avoids surprise
 # line truncation; panels manage their own width.
 _console = Console(soft_wrap=True, highlight=False)
-# Separate console for Live prose rendering — word-wrap enabled (no soft_wrap).
-_prose_console = Console(highlight=False)
 
 SLASH_COMMANDS = [
     "/help", "/h", "/info", "/clear", "/clear-screen", "/cls",
@@ -176,7 +172,6 @@ class ChatState:
     last_blocks: list[dict[str, str]] = field(default_factory=list)
     last_eval_count: int = 0
     last_eval_duration_ns: int = 0
-    render_markdown: bool = True
     resolved_model_cfg: dict[str, Any] = field(
         default_factory=lambda: dict(DEFAULT_MODEL_CONFIG)
     )
@@ -235,64 +230,13 @@ class CodeBlockStreamer:
     {"lang": str, "code": str} for /copy to retrieve later.
     """
 
-    def __init__(self, blocks: list[dict[str, str]], render_markdown: bool = True) -> None:
+    def __init__(self, blocks: list[dict[str, str]]) -> None:
         self._buf = ""            # unflushed partial line
         self._in_code = False
         self._fence: str | None = None  # "```" or "~~~"
         self._lang = ""
         self._code_lines: list[str] = []
         self.blocks = blocks
-        self._render_markdown = render_markdown
-        self._prose_buffer = ""
-        self._live: Live | None = None
-
-    def _open_live(self) -> None:
-        if self._render_markdown and self._live is None:
-            self._live = Live(
-                Markdown(""),
-                refresh_per_second=12,
-                vertical_overflow="visible",
-                console=_prose_console,
-                screen=_prose_console.is_terminal,
-            )
-            self._live.start()
-
-    def _update_live(self) -> None:
-        if self._live is not None:
-            # Hold only if the partial last line could still resolve into a
-            # thematic break (3+ of one of -/*/_). Mixed markers like "- **"
-            # can't, so they must stream — otherwise bold-in-list stalls.
-            last = self._prose_buffer.rsplit("\n", 1)[-1]
-            compact = last.replace(" ", "")
-            if (
-                len(compact) >= 2
-                and compact[0] in "-*_"
-                and all(c == compact[0] for c in compact)
-            ):
-                return
-            self._live.update(Markdown(self._tail_for_viewport()))
-
-    def _tail_for_viewport(self) -> str:
-        # Alt-screen Live can't overflow, so slice the buffer to the last
-        # viewport-sized chunk of source lines to keep the tail visible while
-        # streaming. Full buffer is still committed on close.
-        height = _prose_console.size.height
-        max_lines = max(4, height - 4)
-        lines = self._prose_buffer.split("\n")
-        if len(lines) <= max_lines:
-            return self._prose_buffer
-        return "\n".join(lines[-max_lines:])
-
-    def _close_live(self) -> None:
-        if self._live is None:
-            return
-        live, self._live = self._live, None
-        buffer, self._prose_buffer = self._prose_buffer, ""
-        try:
-            live.stop()
-        finally:
-            if buffer:
-                _prose_console.print(Markdown(buffer))
 
     def feed(self, piece: str) -> None:
         self._buf += piece
@@ -304,15 +248,9 @@ class CodeBlockStreamer:
         # still resolve into a fence opener — hold it until the newline so
         # the fence detection in _handle_line runs on the complete line.
         if not self._in_code and self._buf and not self._could_be_fence(self._buf):
-            if self._render_markdown:
-                self._prose_buffer += self._buf
-                self._buf = ""
-                self._open_live()
-                self._update_live()
-            else:
-                sys.stdout.write(self._buf)
-                sys.stdout.flush()
-                self._buf = ""
+            sys.stdout.write(self._buf)
+            sys.stdout.flush()
+            self._buf = ""
 
     @staticmethod
     def _could_be_fence(s: str) -> bool:
@@ -341,30 +279,21 @@ class CodeBlockStreamer:
         if self._in_code:
             # Unclosed fence: render what we have so /copy still works.
             self._render_block()
-        self._close_live()
 
     def _handle_line(self, line: str, terminated: bool) -> None:
         stripped = line.lstrip()
         if not self._in_code:
             if stripped.startswith("```") or stripped.startswith("~~~"):
-                self._close_live()
                 self._fence = stripped[:3]
                 self._lang = stripped[3:].strip()
                 self._in_code = True
                 self._code_lines = []
                 self._write_status()
                 return
-            if self._render_markdown:
-                self._prose_buffer += line
-                if terminated:
-                    self._prose_buffer += "\n"
-                self._open_live()
-                self._update_live()
-            else:
-                sys.stdout.write(line)
-                if terminated:
-                    sys.stdout.write("\n")
-                sys.stdout.flush()
+            sys.stdout.write(line)
+            if terminated:
+                sys.stdout.write("\n")
+            sys.stdout.flush()
             return
 
         # In a code block.
@@ -573,7 +502,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     partial response was received and adds it to history.
     """
     state.messages.append({"role": "user", "content": user_message})
-    streamer = CodeBlockStreamer(state.last_blocks, render_markdown=state.render_markdown)
+    streamer = CodeBlockStreamer(state.last_blocks)
 
     model_cfg = state.resolved_model_cfg
     options: dict[str, Any] = {"num_ctx": state.num_ctx}
@@ -677,7 +606,7 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         streamer.finish()
 
     # Ensure we end on a newline before the status line.
-    if assistant_content and not assistant_content.endswith("\n") and not state.render_markdown:
+    if assistant_content and not assistant_content.endswith("\n"):
         print()
 
     if assistant_content:
