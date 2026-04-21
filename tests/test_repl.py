@@ -57,9 +57,10 @@ class TestReplCommands(unittest.TestCase):
         self.assertEqual(state.messages, [])
         self.assertEqual(state.context_tokens, 0)
 
-    def test_clear_screen_emits_escape(self):
-        out = _run_repl(_state(), ["/clear-screen"])
-        self.assertIn("\033[2J\033[H", out)
+    def test_clear_screen_calls_pt_clear(self):
+        with mock.patch("headroom._pt_clear") as mock_clear:
+            _run_repl(_state(), ["/clear-screen"])
+        mock_clear.assert_called_once()
 
     def test_exit_raises_systemexit(self):
         it = iter(["/exit"])
