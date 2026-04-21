@@ -31,6 +31,7 @@ from prompt_toolkit.completion import CompleteEvent, Completer, Completion, Word
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.shortcuts import clear as _pt_clear
 from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.live import Live
@@ -42,6 +43,25 @@ from rich.syntax import Syntax
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "gemma4:31b"  # used only as the parse_args help string fallback
+
+# Per-model request defaults. Worked around for two open Ollama bugs:
+#   - ollama/ollama#15350: FA hangs on gemma4:31b Dense at ~3-4K+ prompt eval
+#   - ollama/ollama#15368: same hang on Apple Silicon; gemma4:26b MoE OK
+# Resolution: exact name → /api/show parent_model → DEFAULT_MODEL_CONFIG.
+# Custom modelfiles `FROM` a known base inherit the parent's config without a
+# separate entry. Update here when upstream fixes land.
+MODEL_CONFIG: dict[str, dict[str, Any]] = {
+    "gemma4:26b": {
+        "options": {"flash_attention": True},
+        "think": True,
+    },
+    "gemma4:31b": {
+        "options": {"flash_attention": False},  # FA hang: ollama#15350, #15368
+        "think": False,                          # no thinking tax without FA
+    },
+}
+DEFAULT_MODEL_CONFIG: dict[str, Any] = {"options": {}, "think": None}
+
 CONFIG_DIR = Path.home() / ".config" / "headroom"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 CONVERSATIONS_DIR = CONFIG_DIR / "conversations"
@@ -157,6 +177,12 @@ class ChatState:
     last_eval_count: int = 0
     last_eval_duration_ns: int = 0
     render_markdown: bool = True
+    resolved_model_cfg: dict[str, Any] = field(
+        default_factory=lambda: dict(DEFAULT_MODEL_CONFIG)
+    )
+
+    def refresh_model_config(self) -> None:
+        self.resolved_model_cfg = _resolve_model_config(self.host, self.model)
 
     def reset(self) -> None:
         """Wipe conversation history and token counter. Used by /clear."""
@@ -406,6 +432,34 @@ def _http_get(url: str) -> dict[str, Any]:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _resolve_model_config(host: str, model: str) -> dict[str, Any]:
+    """Return the MODEL_CONFIG entry for model, falling back to its /api/show
+    parent_model then DEFAULT_MODEL_CONFIG. Never raises."""
+    if model in MODEL_CONFIG:
+        return MODEL_CONFIG[model]
+    parent = ""
+    try:
+        info = _http_post(f"{host}/api/show", {"model": model})
+        parent = (info.get("details") or {}).get("parent_model", "") or ""
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError, json.JSONDecodeError) as e:
+        print(
+            f"{RED}model config: /api/show failed for {model}: {e}; "
+            f"using defaults{RESET}",
+            file=sys.stderr,
+        )
+        return DEFAULT_MODEL_CONFIG
+    if parent and parent in MODEL_CONFIG:
+        _console.print(
+            f"model config: {model} → matched via parent {parent}", style="dim"
+        )
+        return MODEL_CONFIG[parent]
+    _console.print(
+        f"model config: no entry for {model} (parent: {parent or 'none'}); using defaults",
+        style="dim",
+    )
+    return DEFAULT_MODEL_CONFIG
+
+
 def check_ollama_alive(host: str) -> None:
     """Hit /api/version. If this fails, Ollama isn't running — exit with a clear message."""
     try:
@@ -487,6 +541,7 @@ def do_model(state: ChatState, raw_arg: str) -> None:
         )
     state.model = name
     state.num_ctx = new_ctx
+    state.refresh_model_config()
     n_msgs = len(state.messages)
     if n_msgs:
         noun = "message" if n_msgs == 1 else "messages"
@@ -520,14 +575,20 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     state.messages.append({"role": "user", "content": user_message})
     streamer = CodeBlockStreamer(state.last_blocks, render_markdown=state.render_markdown)
 
+    model_cfg = state.resolved_model_cfg
+    options: dict[str, Any] = {"num_ctx": state.num_ctx}
+    for k, v in model_cfg.get("options", {}).items():
+        options.setdefault(k, v)  # caller-set keys win
+
     payload = {
         "model": state.model,
         "messages": state.messages,
         "stream": True,
-        "options": {"num_ctx": state.num_ctx},
+        "options": options,
     }
-    if state.think is not None:
-        payload["think"] = state.think
+    think_val = state.think if state.think is not None else model_cfg.get("think")
+    if think_val is not None:
+        payload["think"] = think_val
 
     assistant_content = ""
     prompt_eval_count = 0
@@ -1026,7 +1087,7 @@ def repl(state: ChatState) -> None:
             elif cmd in ("/copy", "/cp"):
                 do_copy(state, arg)
             elif cmd in ("/clear-screen", "/cls"):
-                print("\033[2J\033[H", end="")
+                _pt_clear()
             elif cmd == "/think":
                 if arg.lower() in ("on", "true", "1"):
                     state.think = True
@@ -1109,6 +1170,7 @@ def main() -> None:
     num_ctx = get_model_context_window(host, model)
 
     state = ChatState(model=model, host=host, num_ctx=num_ctx, think=args.think)
+    state.refresh_model_config()
     try:
         repl(state)
     except KeyboardInterrupt:

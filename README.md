@@ -245,6 +245,49 @@ base `gemma4:26b`, or a custom Modelfile build like `gemma4-terse`.
 3. Config file
 4. Built-in defaults
 
+### Per-model config
+
+headroom ships with per-model request defaults for `options` and `think`.
+These live in `MODEL_CONFIG` near the top of `headroom.py` and are applied
+automatically whenever a model is active — including custom Modelfile
+variants built `FROM` a known base.
+
+**Resolution order** for each `/model` switch (and at startup):
+
+1. Exact match on the model name in `MODEL_CONFIG`.
+2. Parent model from `/api/show` (`details.parent_model`, i.e. the `FROM`
+   line in the Modelfile) — so `gemma4-terse` built `FROM gemma4:26b`
+   inherits `gemma4:26b`'s config automatically.
+3. `DEFAULT_MODEL_CONFIG` — empty options, `think` deferred to Ollama.
+
+Explicit caller overrides always win: `--think` / `/think on|off` take
+precedence over whatever the model config says.
+
+**Current entries:**
+
+| Model | `flash_attention` | `think` | Why |
+|-------|------------------|---------|-----|
+| `gemma4:26b` | `true` | `true` | MoE; FA + thinking works well |
+| `gemma4:31b` | `false` | `false` | FA hangs at agentic prompt sizes ([ollama#15350](https://github.com/ollama/ollama/issues/15350), [#15368](https://github.com/ollama/ollama/issues/15368)); `think` off because ~15 tok/s without FA makes the thinking-token tax unacceptable |
+
+The Ollama server runs with `OLLAMA_FLASH_ATTENTION=1` globally.
+`flash_attention: false` in the per-request `options` overrides the
+server default — this is entirely client-side and doesn't require
+restarting `ollama serve`.
+
+**To add a model:** add an entry to `MODEL_CONFIG` in `headroom.py`:
+
+```python
+"my-model:latest": {
+    "options": {"flash_attention": False},
+    "think": False,
+},
+```
+
+Both keys are optional — omit `options` to inherit server defaults, or
+omit `think` (or set it to `None`) to let Ollama decide. Restart headroom
+after editing; there is no runtime `/config` command.
+
 ## Privacy
 
 headroom makes network requests to exactly one destination: the Ollama host
