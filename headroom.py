@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import http.client
 import urllib.error
 import urllib.request
@@ -216,6 +217,81 @@ class Spinner:
             time.sleep(0.08)
 
 
+# ---------- word wrap ----------
+
+
+def _display_width(s: str) -> int:
+    """Terminal cell width of s. East-asian W/F → 2, combining/zero-width → 0,
+    else → 1. ASCII is the common case and short-circuits to len(s)."""
+    if s.isascii():
+        return len(s)
+    total = 0
+    for ch in s:
+        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+            continue
+        if unicodedata.east_asian_width(ch) in ("W", "F"):
+            total += 2
+        else:
+            total += 1
+    return total
+
+
+def _wrap_write(
+    text: str, col: int, word_buf: str, *, enabled: bool
+) -> tuple[int, str]:
+    """Word-wrap `text` through stdout, threading (col, word_buf) state.
+
+    Non-whitespace accumulates into word_buf and only emits at the next
+    whitespace or newline — so partial tokens arrive at word boundaries
+    rather than char boundaries. On whitespace, if the pending word would
+    exceed `cols - 1` (safety margin of 1 to dodge terminal off-by-one),
+    emit a newline first. Words wider than the terminal overflow (soft
+    wrap) and the terminal's char-wrap is the fallback. When `enabled`
+    is false, write through unchanged (non-TTY / piped output)."""
+    if not enabled:
+        if text:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        return col, word_buf
+
+    cols = shutil.get_terminal_size().columns
+    limit = max(1, cols - 1)
+    out: list[str] = []
+
+    def emit_word() -> None:
+        nonlocal col, word_buf
+        if not word_buf:
+            return
+        w = _display_width(word_buf)
+        if col > 0 and col + w > limit:
+            out.append("\n")
+            col = 0
+        out.append(word_buf)
+        col += w
+        word_buf = ""
+
+    for ch in text:
+        if ch == "\n":
+            emit_word()
+            out.append("\n")
+            col = 0
+        elif ch == " " or ch == "\t":
+            emit_word()
+            if col >= limit:
+                out.append("\n")
+                col = 0
+            else:
+                out.append(" ")
+                col += 1
+        else:
+            word_buf += ch
+
+    if out:
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
+    return col, word_buf
+
+
 # ---------- streaming code-block renderer ----------
 
 
@@ -237,6 +313,18 @@ class CodeBlockStreamer:
         self._lang = ""
         self._code_lines: list[str] = []
         self.blocks = blocks
+        # Word-wrap state for the prose path. Non-TTY (pipes, StringIO in
+        # tests) skips the wrap layer — pass-through preserves byte output.
+        self._col = 0
+        self._word_buf = ""
+        self._wrap_enabled = sys.stdout.isatty()
+
+    def _flush_word_buf(self) -> None:
+        if self._word_buf:
+            sys.stdout.write(self._word_buf)
+            sys.stdout.flush()
+            self._col += _display_width(self._word_buf)
+            self._word_buf = ""
 
     def feed(self, piece: str) -> None:
         self._buf += piece
@@ -244,12 +332,13 @@ class CodeBlockStreamer:
             line, self._buf = self._buf.split("\n", 1)
             self._handle_line(line, terminated=True)
         # When not in a code block, emit any partial trailing text so prose
-        # streams token-by-token. But don't emit a partial line that could
+        # streams word-by-word. But don't emit a partial line that could
         # still resolve into a fence opener — hold it until the newline so
         # the fence detection in _handle_line runs on the complete line.
         if not self._in_code and self._buf and not self._could_be_fence(self._buf):
-            sys.stdout.write(self._buf)
-            sys.stdout.flush()
+            self._col, self._word_buf = _wrap_write(
+                self._buf, self._col, self._word_buf, enabled=self._wrap_enabled
+            )
             self._buf = ""
 
     @staticmethod
@@ -279,21 +368,27 @@ class CodeBlockStreamer:
         if self._in_code:
             # Unclosed fence: render what we have so /copy still works.
             self._render_block()
+        else:
+            # No trailing newline means the last word may still be pending.
+            self._flush_word_buf()
 
     def _handle_line(self, line: str, terminated: bool) -> None:
         stripped = line.lstrip()
         if not self._in_code:
             if stripped.startswith("```") or stripped.startswith("~~~"):
+                # Defensive: prior line's \n should have flushed, but catch
+                # any orphan word so it lands in prose, not mid-fence.
+                self._flush_word_buf()
                 self._fence = stripped[:3]
                 self._lang = stripped[3:].strip()
                 self._in_code = True
                 self._code_lines = []
                 self._write_status()
                 return
-            sys.stdout.write(line)
-            if terminated:
-                sys.stdout.write("\n")
-            sys.stdout.flush()
+            text = line + ("\n" if terminated else "")
+            self._col, self._word_buf = _wrap_write(
+                text, self._col, self._word_buf, enabled=self._wrap_enabled
+            )
             return
 
         # In a code block.
@@ -334,6 +429,8 @@ class CodeBlockStreamer:
         self._fence = None
         self._lang = ""
         self._code_lines = []
+        # Panel render ends on a fresh row.
+        self._col = 0
 
 
 # ---------- http helpers ----------
@@ -545,6 +642,9 @@ def stream_chat(state: ChatState, user_message: str) -> None:
 
     first_token = True
     was_thinking = False
+    wrap_enabled = sys.stdout.isatty()
+    thinking_col = 0
+    thinking_word_buf = ""
     try:
         for line in resp:
             if not line:
@@ -571,7 +671,9 @@ def stream_chat(state: ChatState, user_message: str) -> None:
                     first_token = False
                     was_thinking = True
                     print(f"{DIM}{ITALIC}", end="", flush=True)
-                print(thought, end="", flush=True)
+                thinking_col, thinking_word_buf = _wrap_write(
+                    thought, thinking_col, thinking_word_buf, enabled=wrap_enabled
+                )
 
             piece = _strip_controls(msg.get("content", ""))
             if piece:
@@ -581,8 +683,14 @@ def stream_chat(state: ChatState, user_message: str) -> None:
                     _console.print(f"{state.model} {trail}", style="dim green")
                     first_token = False
                 elif was_thinking:
+                    # Flush any half-word left in the thinking trail before
+                    # the separator so it doesn't land after the divider.
+                    if thinking_word_buf:
+                        sys.stdout.write(thinking_word_buf)
+                        thinking_word_buf = ""
                     print(f"{RESET}\n{DIM}---{RESET}\n", flush=True)
                     was_thinking = False
+                    thinking_col = 0
                 assistant_content += piece
                 streamer.feed(piece)
 

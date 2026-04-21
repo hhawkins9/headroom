@@ -7,11 +7,13 @@ accumulate in streamer.blocks.
 from __future__ import annotations
 
 import io
+import os
 import sys
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
-from headroom import CodeBlockStreamer
+from headroom import CodeBlockStreamer, _display_width, _wrap_write
 
 
 def _feed_all(streamer: CodeBlockStreamer, chunks: list[str]) -> str:
@@ -21,6 +23,24 @@ def _feed_all(streamer: CodeBlockStreamer, chunks: list[str]) -> str:
             streamer.feed(chunk)
         streamer.finish()
     return buf.getvalue()
+
+
+def _feed_wrapped(
+    chunks: list[str], cols: int, existing: list[dict] | None = None
+) -> tuple[str, list[dict]]:
+    """Run a streamer with wrap forced on and a mocked terminal width."""
+    blocks = existing if existing is not None else []
+    s = CodeBlockStreamer(blocks)
+    s._wrap_enabled = True
+    size = os.terminal_size((cols, 24))
+    buf = io.StringIO()
+    with redirect_stdout(buf), mock.patch(
+        "headroom.shutil.get_terminal_size", return_value=size
+    ):
+        for chunk in chunks:
+            s.feed(chunk)
+        s.finish()
+    return buf.getvalue(), blocks
 
 
 class TestFenceOpenerSplitAcrossChunks(unittest.TestCase):
@@ -118,6 +138,158 @@ class TestMultipleBlocksAccumulate(unittest.TestCase):
         self.assertEqual(len(existing), 3)
         self.assertEqual(existing[1]["lang"], "go")
         self.assertEqual(existing[2]["lang"], "py")
+
+
+class TestDisplayWidth(unittest.TestCase):
+    def test_ascii_matches_len(self):
+        self.assertEqual(_display_width("hello"), 5)
+        self.assertEqual(_display_width(""), 0)
+
+    def test_cjk_glyph_is_double_width(self):
+        self.assertEqual(_display_width("日"), 2)
+        self.assertEqual(_display_width("日本語"), 6)
+
+    def test_combining_marks_are_zero_width(self):
+        # "e" + combining acute accent
+        self.assertEqual(_display_width("e\u0301"), 1)
+        # zero-width joiner
+        self.assertEqual(_display_width("a\u200db"), 2)
+
+
+class TestWrapWrite(unittest.TestCase):
+    def _run(self, text: str, cols: int, col: int = 0, word_buf: str = "") -> tuple[str, int, str]:
+        size = os.terminal_size((cols, 24))
+        buf = io.StringIO()
+        with redirect_stdout(buf), mock.patch(
+            "headroom.shutil.get_terminal_size", return_value=size
+        ):
+            new_col, new_word = _wrap_write(text, col, word_buf, enabled=True)
+        return buf.getvalue(), new_col, new_word
+
+    def test_wraps_on_whitespace_never_midword(self):
+        # cols=20, limit=19. "hello world foo bar baz qux" should break on a
+        # space, never inside "world" or "baz".
+        out, _, word = self._run("hello world foo bar baz qux\n", cols=20)
+        for line in out.split("\n"):
+            # Every non-empty line must not exceed limit, unless it's a single
+            # oversized word (not the case for this input).
+            self.assertLessEqual(_display_width(line), 20)
+        self.assertEqual(word, "")
+        self.assertNotIn("wor\nld", out)
+        self.assertNotIn("ba\nz", out)
+
+    def test_long_token_overflows_rather_than_splitting(self):
+        # Single word wider than the terminal stays intact on its own line.
+        url = "https://example.com/a/very/long/url/that/exceeds/the/width"
+        out, _, _ = self._run(url + "\n", cols=20)
+        # The URL appears unbroken somewhere in the output.
+        self.assertIn(url, out)
+
+    def test_explicit_newline_resets_column(self):
+        out, col, _ = self._run("short\nother\n", cols=80)
+        self.assertEqual(out, "short\nother\n")
+        self.assertEqual(col, 0)
+
+    def test_piece_boundary_inside_word_preserved(self):
+        # Feeding a word in two halves across calls keeps the word whole.
+        size = os.terminal_size((80, 24))
+        buf = io.StringIO()
+        with redirect_stdout(buf), mock.patch(
+            "headroom.shutil.get_terminal_size", return_value=size
+        ):
+            col, word = _wrap_write("and the qu", 0, "", enabled=True)
+            col, word = _wrap_write("ick brown\n", col, word, enabled=True)
+        self.assertIn("quick", buf.getvalue())
+        self.assertNotIn("qu\nick", buf.getvalue())
+        self.assertNotIn("qu ick", buf.getvalue())
+
+    def test_margin_boundary_word_fits(self):
+        # cols=12, limit=11. "hello abcd" spans 5+1+4=10 cells — fits on one
+        # line with no wrap. Any text after the word stays on that line.
+        size = os.terminal_size((12, 24))
+        buf = io.StringIO()
+        with redirect_stdout(buf), mock.patch(
+            "headroom.shutil.get_terminal_size", return_value=size
+        ):
+            col, word = _wrap_write("hello abcd\n", 0, "", enabled=True)
+        self.assertEqual(buf.getvalue(), "hello abcd\n")
+
+    def test_margin_boundary_word_just_over(self):
+        # cols=10, limit=9. Start at col=5, emit a 5-cell word: col+w=10
+        # > 9, so pre-wrap to a new line.
+        size = os.terminal_size((10, 24))
+        buf = io.StringIO()
+        with redirect_stdout(buf), mock.patch(
+            "headroom.shutil.get_terminal_size", return_value=size
+        ):
+            col, word = _wrap_write("short ", 0, "", enabled=True)
+            # col=6 now. "abcd" (4 cells) → 6+4=10 > 9 → wrap.
+            col, word = _wrap_write("abcd ", col, word, enabled=True)
+        # "abcd" starts on a new line after the wrap.
+        lines = buf.getvalue().split("\n")
+        self.assertEqual(lines[0].rstrip(), "short")
+        self.assertTrue(lines[1].startswith("abcd"))
+
+    def test_cjk_wraps_on_display_width(self):
+        # Five double-width glyphs = 10 cells. cols=8 (limit=7) forces wrap
+        # somewhere in the middle, on a glyph boundary (which is also a
+        # "word" boundary since there's no whitespace).
+        glyphs = "日本語日本"  # 10 cells total
+        # Need whitespace to trigger wrap decisions; insert spaces.
+        out, _, _ = self._run("日本 語日 本\n", cols=8)
+        # Each line under the limit (8 cells), no mid-glyph splits.
+        for line in out.split("\n"):
+            self.assertLessEqual(_display_width(line), 8)
+
+    def test_disabled_is_passthrough(self):
+        # When enabled=False, text hits stdout verbatim and state is unchanged.
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            col, word = _wrap_write("hello world\n", 0, "", enabled=False)
+        self.assertEqual(buf.getvalue(), "hello world\n")
+        self.assertEqual((col, word), (0, ""))
+
+
+class TestStreamerWrapIntegration(unittest.TestCase):
+    def test_long_prose_wraps_at_terminal_width(self):
+        sentence = "the quick brown fox jumps over the lazy dog\n"
+        out, blocks = _feed_wrapped([sentence], cols=20)
+        self.assertEqual(blocks, [])
+        for line in out.split("\n"):
+            self.assertLessEqual(_display_width(line), 20)
+
+    def test_fence_open_flushes_pending_word(self):
+        # Stream: prose partial (buffers "is" in word_buf) then fence open.
+        # Defensive flush should emit "is" before entering code mode.
+        # (Hitting this requires constructing the split carefully: a chunk
+        # with no trailing whitespace followed by a chunk starting with \n
+        # then fence.)
+        out, blocks = _feed_wrapped(
+            ["Here is", "\n", "```py\n", "x\n", "```\n"], cols=80
+        )
+        self.assertEqual(len(blocks), 1)
+        self.assertIn("is", out)
+        self.assertNotIn("`", out)
+
+    def test_finish_flushes_trailing_word(self):
+        # Stream ends mid-word with no newline — word_buf must flush on finish.
+        out, _ = _feed_wrapped(["hello world-no-trailing-nl"], cols=80)
+        self.assertIn("hello", out)
+        self.assertIn("world-no-trailing-nl", out)
+
+    def test_piece_boundary_inside_word(self):
+        out, _ = _feed_wrapped(["and the qu", "ick brown fox\n"], cols=80)
+        self.assertIn("quick", out)
+        self.assertNotIn("qu ick", out)
+
+    def test_non_tty_passthrough_byte_identical(self):
+        # Default streamer (stdout is StringIO → isatty False) passes bytes
+        # through unchanged. Same input run in both modes should match on
+        # the prose path when _wrap_enabled is False.
+        s = CodeBlockStreamer([])
+        self.assertFalse(s._wrap_enabled)
+        out = _feed_all(s, ["a long line that is not wrapped in non-tty mode\n"])
+        self.assertEqual(out, "a long line that is not wrapped in non-tty mode\n")
 
 
 if __name__ == "__main__":
