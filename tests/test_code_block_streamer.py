@@ -472,5 +472,122 @@ class TestDisplayWidth(unittest.TestCase):
         self.assertEqual(_display_width("a\x1b[31mb\x1b[0mc"), 3)
 
 
+class TestLatexSymbols(unittest.TestCase):
+    def test_rightarrow_converts(self):
+        out, _ = _feed_tty(["$\\rightarrow$\n"])
+        self.assertEqual(out, "→\n")
+
+    def test_to_converts(self):
+        out, _ = _feed_tty(["$\\to$\n"])
+        self.assertEqual(out, "→\n")
+
+    def test_leftarrow_converts(self):
+        out, _ = _feed_tty(["$\\leftarrow$\n"])
+        self.assertEqual(out, "←\n")
+
+    def test_rightarrow_capital(self):
+        out, _ = _feed_tty(["$\\Rightarrow$\n"])
+        self.assertEqual(out, "⇒\n")
+
+    def test_mapsto_converts(self):
+        out, _ = _feed_tty(["$\\mapsto$\n"])
+        self.assertEqual(out, "↦\n")
+
+    def test_text_wrapper_stripped(self):
+        out, _ = _feed_tty(["$\\text{Eye} \\rightarrow \\text{Mouth}$\n"])
+        self.assertEqual(out, "Eye → Mouth\n")
+
+    def test_triangle_gaze(self):
+        line = "$\\text{Eye} \\rightarrow \\text{Eye} \\rightarrow \\text{Mouth} \\rightarrow \\text{Eye}$\n"
+        out, _ = _feed_tty([line])
+        self.assertEqual(out, "Eye → Eye → Mouth → Eye\n")
+
+    def test_multiple_arrows_one_span(self):
+        out, _ = _feed_tty(["$A \\to B \\to C$\n"])
+        self.assertEqual(out, "A → B → C\n")
+
+    def test_inside_prose(self):
+        out, _ = _feed_tty(["First $\\rightarrow$ second.\n"])
+        self.assertEqual(out, "First → second.\n")
+
+    def test_equation_not_touched(self):
+        out, _ = _feed_tty(["$x = \\frac{1}{2}$\n"])
+        self.assertEqual(out, "$x = \\frac{1}{2}$\n")
+
+    def test_sum_not_touched(self):
+        out, _ = _feed_tty(["$\\sum_{i=0}^n i$\n"])
+        self.assertEqual(out, "$\\sum_{i=0}^n i$\n")
+
+    def test_matrix_not_touched(self):
+        out, _ = _feed_tty(["$\\begin{pmatrix}a & b\\end{pmatrix}$\n"])
+        self.assertEqual(out, "$\\begin{pmatrix}a & b\\end{pmatrix}$\n")
+
+    def test_mathbb_not_touched(self):
+        out, _ = _feed_tty(["$\\forall x \\in \\mathbb{R}$\n"])
+        self.assertEqual(out, "$\\forall x \\in \\mathbb{R}$\n")
+
+    def test_unknown_command_not_touched(self):
+        out, _ = _feed_tty(["$\\unknowncmd$\n"])
+        self.assertEqual(out, "$\\unknowncmd$\n")
+
+    def test_price_not_touched(self):
+        out, _ = _feed_tty(["Cost is $5 and $10.\n"])
+        self.assertEqual(out, "Cost is $5 and $10.\n")
+
+    def test_shell_var_not_touched(self):
+        out, _ = _feed_tty(["Use $PATH to find it.\n"])
+        self.assertEqual(out, "Use $PATH to find it.\n")
+
+    def test_display_math_untouched(self):
+        out, _ = _feed_tty(["$$x + y$$\n"])
+        self.assertEqual(out, "$$x + y$$\n")
+
+    def test_streaming_char_by_char(self):
+        chars = list("$\\rightarrow$\n")
+        out, _ = _feed_tty(chars)
+        self.assertEqual(out, "→\n")
+        self.assertNotIn("$", out)
+        self.assertNotIn("\\", out)
+
+    def test_streaming_split_after_dollar(self):
+        out, _ = _feed_tty(["$", "\\rightarrow$", "\n"])
+        self.assertEqual(out, "→\n")
+
+    def test_streaming_split_mid_command(self):
+        out, _ = _feed_tty(["$\\rig", "htarrow$\n"])
+        self.assertEqual(out, "→\n")
+
+    def test_streaming_dollar_then_not_latex(self):
+        out, _ = _feed_tty(["cost $", "5 today\n"])
+        self.assertEqual(out, "cost $5 today\n")
+
+    def test_non_tty_literal(self):
+        s = CodeBlockStreamer([])
+        self.assertFalse(s._wrap_enabled)
+        out = _feed_all(s, ["$\\rightarrow$\n"])
+        self.assertEqual(out, "$\\rightarrow$\n")
+
+    def test_inside_code_block_literal(self):
+        out, blocks = _feed_tty(["```\n", "$\\rightarrow$\n", "```\n"])
+        self.assertEqual(len(blocks), 1)
+        self.assertIn("$\\rightarrow$", blocks[0]["code"])
+        self.assertNotIn("→", out)
+
+    def test_bold_and_latex_same_line(self):
+        out, _ = _feed_tty(["**Eye** $\\rightarrow$ **Mouth**\n"])
+        self.assertIn(f"{BOLD}Eye{RESET}", out)
+        self.assertIn(f"{BOLD}Mouth{RESET}", out)
+        self.assertIn("→", out)
+        self.assertNotIn("$", out)
+
+    def test_unclosed_dollar_emits_literal(self):
+        out, _ = _feed_tty(["a $\\rightarrow with no close\n"])
+        self.assertEqual(out, "a $\\rightarrow with no close\n")
+
+    def test_two_spans_one_line(self):
+        out, _ = _feed_tty(["$\\rightarrow$ and $\\leftarrow$\n"])
+        self.assertEqual(out, "→ and ←\n")
+
+
 if __name__ == "__main__":
     unittest.main()
