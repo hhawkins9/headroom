@@ -292,5 +292,19 @@ class TestStreamerWrapIntegration(unittest.TestCase):
         self.assertEqual(out, "a long line that is not wrapped in non-tty mode\n")
 
 
+class TestDisplayWidth(unittest.TestCase):
+    def test_plain_ascii(self):
+        self.assertEqual(_display_width("plain"), 5)
+
+    def test_bold_escape_stripped(self):
+        self.assertEqual(_display_width("\x1b[1mhi\x1b[0m"), 2)
+
+    def test_empty_escape_pair(self):
+        self.assertEqual(_display_width("\x1b[1m\x1b[0m"), 0)
+
+    def test_inline_color_escape(self):
+        self.assertEqual(_display_width("a\x1b[31mb\x1b[0mc"), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

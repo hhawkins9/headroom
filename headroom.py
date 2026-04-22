@@ -223,6 +223,8 @@ class Spinner:
 def _display_width(s: str) -> int:
     """Terminal cell width of s. East-asian W/F → 2, combining/zero-width → 0,
     else → 1. ASCII is the common case and short-circuits to len(s)."""
+    if "\x1b" in s:
+        s = _CONTROL_RE.sub("", s)
     if s.isascii():
         return len(s)
     total = 0
