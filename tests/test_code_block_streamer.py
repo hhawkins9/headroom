@@ -387,6 +387,47 @@ class TestBold(unittest.TestCase):
         self.assertEqual(plain_out.strip(), stripped.strip())
 
 
+class TestStreamedChunks(unittest.TestCase):
+    """Feed() partial-emission path must hold markdown triggers so
+    _handle_line sees the full line once terminated."""
+
+    def test_header_arriving_in_fragments(self):
+        out, _ = _feed_tty(["# ", "Classic ", "Fluffy ", "Pancakes\n"])
+        self.assertEqual(out, f"{BOLD}Classic Fluffy Pancakes{RESET}\n")
+
+    def test_header_hash_byte_split(self):
+        out, _ = _feed_tty(["#", " Title\n"])
+        self.assertEqual(out, f"{BOLD}Title{RESET}\n")
+
+    def test_bold_arriving_in_fragments(self):
+        out, _ = _feed_tty(["Hello ", "**wor", "ld** ", "today\n"])
+        self.assertIn(f"{BOLD}world{RESET}", out)
+        self.assertIn("Hello ", out)
+        self.assertIn(" today", out)
+        # No literal `**` should leak to stdout.
+        self.assertNotIn("**", out)
+
+    def test_bold_star_byte_split(self):
+        # Single `*` arrives alone — must be held until we know if it grows.
+        out, _ = _feed_tty(["Hello ", "*", "*world*", "* done\n"])
+        self.assertIn(f"{BOLD}world{RESET}", out)
+        self.assertNotIn("**", out)
+
+    def test_single_star_mid_prose_emits_literally(self):
+        # Lone `*` (not part of `**`) should pass through once we know.
+        out, _ = _feed_tty(["a * b\n"])
+        self.assertEqual(out, "a * b\n")
+
+    def test_header_after_prose_line(self):
+        out, _ = _feed_tty(["First line\n", "# ", "Title\n"])
+        self.assertIn("First line\n", out)
+        self.assertIn(f"{BOLD}Title{RESET}", out)
+
+    def test_unclosed_bold_fragmented_stays_literal(self):
+        out, _ = _feed_tty(["Hello ", "**never ", "closes\n"])
+        self.assertEqual(out, "Hello **never closes\n")
+
+
 class TestNoColor(unittest.TestCase):
     def _run_no_color(self, chunks: list[str]) -> str:
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):

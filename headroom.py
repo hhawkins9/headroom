@@ -341,10 +341,30 @@ class CodeBlockStreamer:
         # still resolve into a fence opener — hold it until the newline so
         # the fence detection in _handle_line runs on the complete line.
         if not self._in_code and self._buf and not self._could_be_fence(self._buf):
-            self._col, self._word_buf = _wrap_write(
-                self._buf, self._col, self._word_buf, enabled=self._wrap_enabled
-            )
-            self._buf = ""
+            n = self._safe_partial_len(self._buf)
+            if n > 0:
+                self._col, self._word_buf = _wrap_write(
+                    self._buf[:n], self._col, self._word_buf, enabled=self._wrap_enabled
+                )
+                self._buf = self._buf[n:]
+
+    def _safe_partial_len(self, s: str) -> int:
+        """Prefix of s safe to stream now. Holds markdown constructs
+        (headers at line start, bold spans) so _handle_line can style
+        the full line once \\n arrives."""
+        if not self._wrap_enabled:
+            return len(s)
+        # Header candidate: `#` at a fresh visible line start.
+        if self._col == 0 and not self._word_buf and s.startswith("#"):
+            return 0
+        # Bold: hold from the first `**` onward.
+        i = s.find("**")
+        if i >= 0:
+            return i
+        # Trailing lone `*` might grow into `**` on the next chunk.
+        if s.endswith("*"):
+            return len(s) - 1
+        return len(s)
 
     @staticmethod
     def _could_be_fence(s: str) -> bool:
