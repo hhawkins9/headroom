@@ -95,6 +95,7 @@ def _strip_controls(s: str) -> str:
 
 _HEADER_RE = re.compile(r"^(#{1,6})\s+(.*)")
 _BOLD_RE = re.compile(r"\*\*([^*\n]+?)\*\*")
+_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)")
 
 # Category-5 LaTeX only: relational/mapping symbols that render cleanly as
 # Unicode in a monospace terminal. Equations, matrices, etc. stay raw — see
@@ -403,6 +404,21 @@ class CodeBlockStreamer:
         # Trailing lone `*` might grow into `**` on the next chunk.
         if s.endswith("*"):
             candidates.append(len(s) - 1)
+        # Italic: hold from the first `*` that could open a `*…*` span.
+        # Opener guards mirror _ITALIC_RE: not part of `**`, followed by
+        # non-space. Without this, `*word*` streams out literal before the
+        # closing `*` arrives and _handle_line never gets a chance to style.
+        for j, ch in enumerate(s):
+            if ch != "*":
+                continue
+            if (j + 1 < len(s) and s[j + 1] == "*") or (j > 0 and s[j - 1] == "*"):
+                continue
+            if j + 1 >= len(s):
+                break  # trailing lone `*` covered above
+            if s[j + 1].isspace():
+                continue
+            candidates.append(j)
+            break
         # LaTeX span: hold from `$\` onward (category-5 candidate).
         i = s.find("$\\")
         if i >= 0:
@@ -468,7 +484,9 @@ class CodeBlockStreamer:
                     return
             if self._wrap_enabled:
                 text = _LATEX_SPAN_RE.sub(_latex_replace, line)
-                text = _BOLD_RE.sub(f"{BOLD}\\1{RESET}", text) + ("\n" if terminated else "")
+                text = _BOLD_RE.sub(f"{BOLD}\\1{RESET}", text)
+                text = _ITALIC_RE.sub(f"{ITALIC}\\1{RESET}", text)
+                text = text + ("\n" if terminated else "")
             else:
                 text = line + ("\n" if terminated else "")
             self._col, self._word_buf = _wrap_write(

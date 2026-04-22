@@ -16,7 +16,7 @@ from unittest import mock
 import importlib
 
 import headroom as _hm
-from headroom import BOLD, CYAN, RESET, CodeBlockStreamer, _display_width, _wrap_write
+from headroom import BOLD, CYAN, ITALIC, RESET, CodeBlockStreamer, _display_width, _wrap_write
 
 
 def _feed_all(streamer: CodeBlockStreamer, chunks: list[str]) -> str:
@@ -387,6 +387,85 @@ class TestBold(unittest.TestCase):
         self.assertEqual(plain_out.strip(), stripped.strip())
 
 
+class TestItalic(unittest.TestCase):
+    def test_italic_inline(self):
+        out, _ = _feed_tty(["Hello *world* today\n"])
+        self.assertIn(f"{ITALIC}world{RESET}", out)
+        self.assertIn("Hello ", out)
+        self.assertIn(" today", out)
+        self.assertNotIn("*", out)
+
+    def test_parenthesized_narration(self):
+        out, _ = _feed_tty(["(*I can't stop thinking*)\n"])
+        self.assertIn(f"{ITALIC}I can't stop thinking{RESET}", out)
+        self.assertIn("(", out)
+        self.assertIn(")", out)
+        self.assertNotIn("*", out)
+
+    def test_bullet_at_line_start_literal(self):
+        out, _ = _feed_tty(["* item one\n"])
+        self.assertEqual(out, "* item one\n")
+
+    def test_bullet_multi_space_literal(self):
+        out, _ = _feed_tty(["*   item\n"])
+        self.assertEqual(out, "*   item\n")
+
+    def test_horizontal_rule_literal(self):
+        out, _ = _feed_tty(["* * *\n"])
+        self.assertEqual(out, "* * *\n")
+
+    def test_multiplication_literal(self):
+        out, _ = _feed_tty(["area = 2 * 3 = 6 units\n"])
+        self.assertEqual(out, "area = 2 * 3 = 6 units\n")
+        self.assertNotIn(ITALIC, out)
+
+    def test_unclosed_italic_literal(self):
+        out, _ = _feed_tty(["*unclosed italic on this line\n"])
+        self.assertEqual(out, "*unclosed italic on this line\n")
+
+    def test_cross_line_italic_literal(self):
+        out, _ = _feed_tty(["*line\n", "break*\n"])
+        self.assertNotIn(ITALIC, out)
+        self.assertIn("*line", out)
+        self.assertIn("break*", out)
+
+    def test_bold_alone_no_italic(self):
+        out, _ = _feed_tty(["Hello **world** today\n"])
+        self.assertIn(f"{BOLD}world{RESET}", out)
+        self.assertNotIn(ITALIC, out)
+
+    def test_triple_star_bold_italic(self):
+        out, _ = _feed_tty(["A ***both*** word\n"])
+        # Bold eats outer pair (starting at offset 1), italic wraps the remainder.
+        self.assertIn(BOLD, out)
+        self.assertIn(ITALIC, out)
+        self.assertIn("both", out)
+        self.assertNotIn("*", out)
+
+    def test_italic_inside_code_block_not_styled(self):
+        out, blocks = _feed_tty(["```\n", "*italic*\n", "```\n"])
+        self.assertEqual(len(blocks), 1)
+        self.assertNotIn(ITALIC, out)
+
+    def test_non_tty_italic_literal(self):
+        s = CodeBlockStreamer([])
+        self.assertFalse(s._wrap_enabled)
+        out = _feed_all(s, ["Hello *world* today\n"])
+        self.assertEqual(out, "Hello *world* today\n")
+
+    def test_wrap_math_unaffected_by_italic(self):
+        word = "magnificent"
+        plain_line = "The " + word + " fox jumps over the lazy dog today\n"
+        italic_line = "The *" + word + "* fox jumps over the lazy dog today\n"
+        plain_out, _ = _feed_tty([plain_line], cols=20)
+        italic_out, _ = _feed_tty([italic_line], cols=20)
+        import re as _re
+        stripped = _re.sub(r"\x1b\[[^@-~]*[@-~]", "", italic_out)
+        for line in stripped.split("\n"):
+            self.assertLessEqual(len(line), 20)
+        self.assertEqual(plain_out.strip(), stripped.strip())
+
+
 class TestStreamedChunks(unittest.TestCase):
     """Feed() partial-emission path must hold markdown triggers so
     _handle_line sees the full line once terminated."""
@@ -412,6 +491,26 @@ class TestStreamedChunks(unittest.TestCase):
         out, _ = _feed_tty(["Hello ", "*", "*world*", "* done\n"])
         self.assertIn(f"{BOLD}world{RESET}", out)
         self.assertNotIn("**", out)
+
+    def test_italic_arriving_in_fragments(self):
+        # Italic opener must be held until the closing `*` lands, otherwise
+        # the `*word*` streams out literal during partial emission.
+        out, _ = _feed_tty(["Hello ", "*wor", "ld*", " today\n"])
+        self.assertIn(f"{ITALIC}world{RESET}", out)
+        self.assertNotIn("*", out)
+
+    def test_italic_star_byte_split(self):
+        out, _ = _feed_tty(["Hello ", "*", "world", "*", " done\n"])
+        self.assertIn(f"{ITALIC}world{RESET}", out)
+        self.assertNotIn("*", out)
+
+    def test_italic_chunked_realistic(self):
+        # Ollama-style token stream: the lived failure case.
+        out, _ = _feed_tty(
+            ["Silver ", "light ", "*dr", "ips*", " from ", "the moon\n"]
+        )
+        self.assertIn(f"{ITALIC}drips{RESET}", out)
+        self.assertNotIn("*", out)
 
     def test_single_star_mid_prose_emits_literally(self):
         # Lone `*` (not part of `**`) should pass through once we know.
@@ -454,6 +553,11 @@ class TestNoColor(unittest.TestCase):
 
     def test_bold_no_escapes(self):
         out = self._run_no_color(["Hello **world** today\n"])
+        self.assertNotIn("\x1b", out)
+        self.assertIn("world", out)
+
+    def test_italic_no_escapes(self):
+        out = self._run_no_color(["Hello *world* today\n"])
         self.assertNotIn("\x1b", out)
         self.assertIn("world", out)
 
