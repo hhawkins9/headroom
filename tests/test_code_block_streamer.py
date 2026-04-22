@@ -13,7 +13,10 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from headroom import CodeBlockStreamer, _display_width, _wrap_write
+import importlib
+
+import headroom as _hm
+from headroom import BOLD, CYAN, RESET, CodeBlockStreamer, _display_width, _wrap_write
 
 
 def _feed_all(streamer: CodeBlockStreamer, chunks: list[str]) -> str:
@@ -290,6 +293,183 @@ class TestStreamerWrapIntegration(unittest.TestCase):
         self.assertFalse(s._wrap_enabled)
         out = _feed_all(s, ["a long line that is not wrapped in non-tty mode\n"])
         self.assertEqual(out, "a long line that is not wrapped in non-tty mode\n")
+
+
+def _feed_tty(chunks: list[str], cols: int = 120) -> tuple[str, list[dict]]:
+    """Feed chunks through a TTY-mode streamer (wrap enabled, wide terminal)."""
+    blocks: list[dict] = []
+    s = CodeBlockStreamer(blocks)
+    s._wrap_enabled = True
+    size = os.terminal_size((cols, 24))
+    buf = io.StringIO()
+    with redirect_stdout(buf), mock.patch(
+        "headroom.shutil.get_terminal_size", return_value=size
+    ):
+        for chunk in chunks:
+            s.feed(chunk)
+        s.finish()
+    return buf.getvalue(), blocks
+
+
+class TestHeaders(unittest.TestCase):
+    def test_h1_renders_bold_no_hash(self):
+        out, _ = _feed_tty(["# Hello World\n"])
+        self.assertEqual(out, f"{BOLD}{CYAN}Hello World{RESET}\n")
+
+    def test_h2_renders_bold(self):
+        out, _ = _feed_tty(["## Sub heading\n"])
+        self.assertEqual(out, f"{BOLD}{CYAN}Sub heading{RESET}\n")
+
+    def test_h6_renders_bold(self):
+        out, _ = _feed_tty(["###### Deep\n"])
+        self.assertEqual(out, f"{BOLD}{CYAN}Deep{RESET}\n")
+
+    def test_no_space_not_a_header(self):
+        out, _ = _feed_tty(["#nospace\n"])
+        self.assertEqual(out, "#nospace\n")
+
+    def test_non_tty_header_literal(self):
+        s = CodeBlockStreamer([])
+        self.assertFalse(s._wrap_enabled)
+        out = _feed_all(s, ["# Header\n"])
+        self.assertEqual(out, "# Header\n")
+
+    def test_header_inside_code_block_not_styled(self):
+        out, blocks = _feed_tty(["```python\n", "# comment\n", "```\n"])
+        self.assertEqual(len(blocks), 1)
+        self.assertNotIn(BOLD, out)
+
+    def test_header_preceded_by_prose(self):
+        out, _ = _feed_tty(["Some prose\n", "# Title\n"])
+        self.assertIn(f"{BOLD}{CYAN}Title{RESET}", out)
+        self.assertIn("Some prose", out)
+
+
+class TestBold(unittest.TestCase):
+    def test_bold_inline(self):
+        out, _ = _feed_tty(["Hello **world** today\n"])
+        self.assertIn(f"{BOLD}world{RESET}", out)
+        self.assertIn("Hello ", out)
+        self.assertIn(" today", out)
+
+    def test_unclosed_bold_literal(self):
+        out, _ = _feed_tty(["**unclosed bold\n"])
+        self.assertEqual(out, "**unclosed bold\n")
+
+    def test_cross_line_bold_literal(self):
+        out, _ = _feed_tty(["**bold with\n", "newline**\n"])
+        self.assertNotIn(BOLD, out)
+        self.assertIn("**bold with", out)
+        self.assertIn("newline**", out)
+
+    def test_non_tty_bold_literal(self):
+        s = CodeBlockStreamer([])
+        self.assertFalse(s._wrap_enabled)
+        out = _feed_all(s, ["Hello **world** today\n"])
+        self.assertEqual(out, "Hello **world** today\n")
+
+    def test_bold_inside_code_block_not_styled(self):
+        out, blocks = _feed_tty(["```\n", "**stars**\n", "```\n"])
+        self.assertEqual(len(blocks), 1)
+        self.assertNotIn(BOLD, out)
+
+    def test_wrap_math_unaffected_by_bold(self):
+        # Bold spans must not shift wrap column — proves commit 1 escape-width fix.
+        word = "magnificent"
+        plain_line = "The " + word + " fox jumps over the lazy dog today\n"
+        bold_line = "The **" + word + "** fox jumps over the lazy dog today\n"
+        plain_out, _ = _feed_tty([plain_line], cols=20)
+        bold_out, _ = _feed_tty([bold_line], cols=20)
+        import re as _re
+        stripped = _re.sub(r"\x1b\[[^@-~]*[@-~]", "", bold_out)
+        for line in stripped.split("\n"):
+            self.assertLessEqual(len(line), 20)
+        self.assertEqual(plain_out.strip(), stripped.strip())
+
+
+class TestStreamedChunks(unittest.TestCase):
+    """Feed() partial-emission path must hold markdown triggers so
+    _handle_line sees the full line once terminated."""
+
+    def test_header_arriving_in_fragments(self):
+        out, _ = _feed_tty(["# ", "Classic ", "Fluffy ", "Pancakes\n"])
+        self.assertEqual(out, f"{BOLD}{CYAN}Classic Fluffy Pancakes{RESET}\n")
+
+    def test_header_hash_byte_split(self):
+        out, _ = _feed_tty(["#", " Title\n"])
+        self.assertEqual(out, f"{BOLD}{CYAN}Title{RESET}\n")
+
+    def test_bold_arriving_in_fragments(self):
+        out, _ = _feed_tty(["Hello ", "**wor", "ld** ", "today\n"])
+        self.assertIn(f"{BOLD}world{RESET}", out)
+        self.assertIn("Hello ", out)
+        self.assertIn(" today", out)
+        # No literal `**` should leak to stdout.
+        self.assertNotIn("**", out)
+
+    def test_bold_star_byte_split(self):
+        # Single `*` arrives alone — must be held until we know if it grows.
+        out, _ = _feed_tty(["Hello ", "*", "*world*", "* done\n"])
+        self.assertIn(f"{BOLD}world{RESET}", out)
+        self.assertNotIn("**", out)
+
+    def test_single_star_mid_prose_emits_literally(self):
+        # Lone `*` (not part of `**`) should pass through once we know.
+        out, _ = _feed_tty(["a * b\n"])
+        self.assertEqual(out, "a * b\n")
+
+    def test_header_after_prose_line(self):
+        out, _ = _feed_tty(["First line\n", "# ", "Title\n"])
+        self.assertIn("First line\n", out)
+        self.assertIn(f"{BOLD}{CYAN}Title{RESET}", out)
+
+    def test_unclosed_bold_fragmented_stays_literal(self):
+        out, _ = _feed_tty(["Hello ", "**never ", "closes\n"])
+        self.assertEqual(out, "Hello **never closes\n")
+
+
+class TestNoColor(unittest.TestCase):
+    def _run_no_color(self, chunks: list[str]) -> str:
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            importlib.reload(_hm)
+            blocks: list[dict] = []
+            s = _hm.CodeBlockStreamer(blocks)
+            s._wrap_enabled = True
+            size = os.terminal_size((120, 24))
+            buf = io.StringIO()
+            with redirect_stdout(buf), mock.patch(
+                "headroom.shutil.get_terminal_size", return_value=size
+            ):
+                for chunk in chunks:
+                    s.feed(chunk)
+                s.finish()
+            out = buf.getvalue()
+        importlib.reload(_hm)
+        return out
+
+    def test_header_no_escapes(self):
+        out = self._run_no_color(["# Title\n"])
+        self.assertNotIn("\x1b", out)
+        self.assertIn("Title", out)
+
+    def test_bold_no_escapes(self):
+        out = self._run_no_color(["Hello **world** today\n"])
+        self.assertNotIn("\x1b", out)
+        self.assertIn("world", out)
+
+
+class TestDisplayWidth(unittest.TestCase):
+    def test_plain_ascii(self):
+        self.assertEqual(_display_width("plain"), 5)
+
+    def test_bold_escape_stripped(self):
+        self.assertEqual(_display_width("\x1b[1mhi\x1b[0m"), 2)
+
+    def test_empty_escape_pair(self):
+        self.assertEqual(_display_width("\x1b[1m\x1b[0m"), 0)
+
+    def test_inline_color_escape(self):
+        self.assertEqual(_display_width("a\x1b[31mb\x1b[0mc"), 3)
 
 
 if __name__ == "__main__":

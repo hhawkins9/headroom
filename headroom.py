@@ -73,10 +73,11 @@ DIM = "\033[2m"
 ITALIC = "\033[3m"
 YELLOW = "\033[33m"
 RED = "\033[31m"
+CYAN = "\033[36m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
 if os.environ.get("NO_COLOR"):
-    DIM = ITALIC = YELLOW = RED = BOLD = RESET = ""
+    DIM = ITALIC = YELLOW = RED = CYAN = BOLD = RESET = ""
 
 # ---------- sanitization ----------
 
@@ -91,6 +92,9 @@ _CONTROL_RE = re.compile(
 
 def _strip_controls(s: str) -> str:
     return _CONTROL_RE.sub("", s)
+
+_HEADER_RE = re.compile(r"^(#{1,6})\s+(.*)")
+_BOLD_RE = re.compile(r"\*\*([^*\n]+?)\*\*")
 
 # Unconditionally reset terminal reporting modes on exit. Libraries in the
 # stack (prompt_toolkit, Rich Live alt-screen) can leave focus reporting
@@ -223,6 +227,8 @@ class Spinner:
 def _display_width(s: str) -> int:
     """Terminal cell width of s. East-asian W/F → 2, combining/zero-width → 0,
     else → 1. ASCII is the common case and short-circuits to len(s)."""
+    if "\x1b" in s:
+        s = _CONTROL_RE.sub("", s)
     if s.isascii():
         return len(s)
     total = 0
@@ -336,10 +342,30 @@ class CodeBlockStreamer:
         # still resolve into a fence opener — hold it until the newline so
         # the fence detection in _handle_line runs on the complete line.
         if not self._in_code and self._buf and not self._could_be_fence(self._buf):
-            self._col, self._word_buf = _wrap_write(
-                self._buf, self._col, self._word_buf, enabled=self._wrap_enabled
-            )
-            self._buf = ""
+            n = self._safe_partial_len(self._buf)
+            if n > 0:
+                self._col, self._word_buf = _wrap_write(
+                    self._buf[:n], self._col, self._word_buf, enabled=self._wrap_enabled
+                )
+                self._buf = self._buf[n:]
+
+    def _safe_partial_len(self, s: str) -> int:
+        """Prefix of s safe to stream now. Holds markdown constructs
+        (headers at line start, bold spans) so _handle_line can style
+        the full line once \\n arrives."""
+        if not self._wrap_enabled:
+            return len(s)
+        # Header candidate: `#` at a fresh visible line start.
+        if self._col == 0 and not self._word_buf and s.startswith("#"):
+            return 0
+        # Bold: hold from the first `**` onward.
+        i = s.find("**")
+        if i >= 0:
+            return i
+        # Trailing lone `*` might grow into `**` on the next chunk.
+        if s.endswith("*"):
+            return len(s) - 1
+        return len(s)
 
     @staticmethod
     def _could_be_fence(s: str) -> bool:
@@ -385,7 +411,20 @@ class CodeBlockStreamer:
                 self._code_lines = []
                 self._write_status()
                 return
-            text = line + ("\n" if terminated else "")
+            if terminated and self._wrap_enabled:
+                m = _HEADER_RE.match(line)
+                if m:
+                    self._flush_word_buf()
+                    if self._col > 0:
+                        sys.stdout.write("\n")
+                        self._col = 0
+                    sys.stdout.write(f"{BOLD}{CYAN}{m.group(2)}{RESET}\n")
+                    sys.stdout.flush()
+                    return
+            if self._wrap_enabled:
+                text = _BOLD_RE.sub(f"{BOLD}\\1{RESET}", line) + ("\n" if terminated else "")
+            else:
+                text = line + ("\n" if terminated else "")
             self._col, self._word_buf = _wrap_write(
                 text, self._col, self._word_buf, enabled=self._wrap_enabled
             )
