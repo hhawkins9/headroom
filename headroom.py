@@ -95,6 +95,7 @@ def _strip_controls(s: str) -> str:
 
 _HEADER_RE = re.compile(r"^(#{1,6})\s+(.*)")
 _BOLD_RE = re.compile(r"\*\*([^*\n]+?)\*\*")
+_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)")
 
 # Category-5 LaTeX only: relational/mapping symbols that render cleanly as
 # Unicode in a monospace terminal. Equations, matrices, etc. stay raw — see
@@ -468,7 +469,9 @@ class CodeBlockStreamer:
                     return
             if self._wrap_enabled:
                 text = _LATEX_SPAN_RE.sub(_latex_replace, line)
-                text = _BOLD_RE.sub(f"{BOLD}\\1{RESET}", text) + ("\n" if terminated else "")
+                text = _BOLD_RE.sub(f"{BOLD}\\1{RESET}", text)
+                text = _ITALIC_RE.sub(f"{ITALIC}\\1{RESET}", text)
+                text = text + ("\n" if terminated else "")
             else:
                 text = line + ("\n" if terminated else "")
             self._col, self._word_buf = _wrap_write(
