@@ -16,7 +16,7 @@ from unittest import mock
 import importlib
 
 import headroom as _hm
-from headroom import BOLD, RESET, CodeBlockStreamer, _display_width, _wrap_write
+from headroom import BOLD, CYAN, RESET, CodeBlockStreamer, _display_width, _wrap_write
 
 
 def _feed_all(streamer: CodeBlockStreamer, chunks: list[str]) -> str:
@@ -314,15 +314,15 @@ def _feed_tty(chunks: list[str], cols: int = 120) -> tuple[str, list[dict]]:
 class TestHeaders(unittest.TestCase):
     def test_h1_renders_bold_no_hash(self):
         out, _ = _feed_tty(["# Hello World\n"])
-        self.assertEqual(out, f"{BOLD}Hello World{RESET}\n")
+        self.assertEqual(out, f"{BOLD}{CYAN}Hello World{RESET}\n")
 
     def test_h2_renders_bold(self):
         out, _ = _feed_tty(["## Sub heading\n"])
-        self.assertEqual(out, f"{BOLD}Sub heading{RESET}\n")
+        self.assertEqual(out, f"{BOLD}{CYAN}Sub heading{RESET}\n")
 
     def test_h6_renders_bold(self):
         out, _ = _feed_tty(["###### Deep\n"])
-        self.assertEqual(out, f"{BOLD}Deep{RESET}\n")
+        self.assertEqual(out, f"{BOLD}{CYAN}Deep{RESET}\n")
 
     def test_no_space_not_a_header(self):
         out, _ = _feed_tty(["#nospace\n"])
@@ -341,7 +341,7 @@ class TestHeaders(unittest.TestCase):
 
     def test_header_preceded_by_prose(self):
         out, _ = _feed_tty(["Some prose\n", "# Title\n"])
-        self.assertIn(f"{BOLD}Title{RESET}", out)
+        self.assertIn(f"{BOLD}{CYAN}Title{RESET}", out)
         self.assertIn("Some prose", out)
 
 
@@ -393,11 +393,11 @@ class TestStreamedChunks(unittest.TestCase):
 
     def test_header_arriving_in_fragments(self):
         out, _ = _feed_tty(["# ", "Classic ", "Fluffy ", "Pancakes\n"])
-        self.assertEqual(out, f"{BOLD}Classic Fluffy Pancakes{RESET}\n")
+        self.assertEqual(out, f"{BOLD}{CYAN}Classic Fluffy Pancakes{RESET}\n")
 
     def test_header_hash_byte_split(self):
         out, _ = _feed_tty(["#", " Title\n"])
-        self.assertEqual(out, f"{BOLD}Title{RESET}\n")
+        self.assertEqual(out, f"{BOLD}{CYAN}Title{RESET}\n")
 
     def test_bold_arriving_in_fragments(self):
         out, _ = _feed_tty(["Hello ", "**wor", "ld** ", "today\n"])
@@ -421,7 +421,7 @@ class TestStreamedChunks(unittest.TestCase):
     def test_header_after_prose_line(self):
         out, _ = _feed_tty(["First line\n", "# ", "Title\n"])
         self.assertIn("First line\n", out)
-        self.assertIn(f"{BOLD}Title{RESET}", out)
+        self.assertIn(f"{BOLD}{CYAN}Title{RESET}", out)
 
     def test_unclosed_bold_fragmented_stays_literal(self):
         out, _ = _feed_tty(["Hello ", "**never ", "closes\n"])

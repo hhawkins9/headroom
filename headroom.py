@@ -73,10 +73,11 @@ DIM = "\033[2m"
 ITALIC = "\033[3m"
 YELLOW = "\033[33m"
 RED = "\033[31m"
+CYAN = "\033[36m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
 if os.environ.get("NO_COLOR"):
-    DIM = ITALIC = YELLOW = RED = BOLD = RESET = ""
+    DIM = ITALIC = YELLOW = RED = CYAN = BOLD = RESET = ""
 
 # ---------- sanitization ----------
 
@@ -417,7 +418,7 @@ class CodeBlockStreamer:
                     if self._col > 0:
                         sys.stdout.write("\n")
                         self._col = 0
-                    sys.stdout.write(f"{BOLD}{m.group(2)}{RESET}\n")
+                    sys.stdout.write(f"{BOLD}{CYAN}{m.group(2)}{RESET}\n")
                     sys.stdout.flush()
                     return
             if self._wrap_enabled:
