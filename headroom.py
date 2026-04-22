@@ -404,6 +404,21 @@ class CodeBlockStreamer:
         # Trailing lone `*` might grow into `**` on the next chunk.
         if s.endswith("*"):
             candidates.append(len(s) - 1)
+        # Italic: hold from the first `*` that could open a `*…*` span.
+        # Opener guards mirror _ITALIC_RE: not part of `**`, followed by
+        # non-space. Without this, `*word*` streams out literal before the
+        # closing `*` arrives and _handle_line never gets a chance to style.
+        for j, ch in enumerate(s):
+            if ch != "*":
+                continue
+            if (j + 1 < len(s) and s[j + 1] == "*") or (j > 0 and s[j - 1] == "*"):
+                continue
+            if j + 1 >= len(s):
+                break  # trailing lone `*` covered above
+            if s[j + 1].isspace():
+                continue
+            candidates.append(j)
+            break
         # LaTeX span: hold from `$\` onward (category-5 candidate).
         i = s.find("$\\")
         if i >= 0:

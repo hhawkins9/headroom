@@ -492,6 +492,26 @@ class TestStreamedChunks(unittest.TestCase):
         self.assertIn(f"{BOLD}world{RESET}", out)
         self.assertNotIn("**", out)
 
+    def test_italic_arriving_in_fragments(self):
+        # Italic opener must be held until the closing `*` lands, otherwise
+        # the `*word*` streams out literal during partial emission.
+        out, _ = _feed_tty(["Hello ", "*wor", "ld*", " today\n"])
+        self.assertIn(f"{ITALIC}world{RESET}", out)
+        self.assertNotIn("*", out)
+
+    def test_italic_star_byte_split(self):
+        out, _ = _feed_tty(["Hello ", "*", "world", "*", " done\n"])
+        self.assertIn(f"{ITALIC}world{RESET}", out)
+        self.assertNotIn("*", out)
+
+    def test_italic_chunked_realistic(self):
+        # Ollama-style token stream: the lived failure case.
+        out, _ = _feed_tty(
+            ["Silver ", "light ", "*dr", "ips*", " from ", "the moon\n"]
+        )
+        self.assertIn(f"{ITALIC}drips{RESET}", out)
+        self.assertNotIn("*", out)
+
     def test_single_star_mid_prose_emits_literally(self):
         # Lone `*` (not part of `**`) should pass through once we know.
         out, _ = _feed_tty(["a * b\n"])
