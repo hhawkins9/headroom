@@ -47,19 +47,19 @@ class TestReplCommands(unittest.TestCase):
     def test_help_shown(self):
         out = _run_repl(_state(), ["/help"])
         self.assertIn("/save", out)
-        self.assertIn("/clear", out)
+        self.assertIn("clear", out)
 
     def test_clear_resets_state(self):
         state = _state()
         state.messages = [{"role": "user", "content": "x"}]
         state.context_tokens = 50
-        _run_repl(state, ["/clear"])
+        _run_repl(state, ["clear"])
         self.assertEqual(state.messages, [])
         self.assertEqual(state.context_tokens, 0)
 
     def test_clear_screen_calls_pt_clear(self):
         with mock.patch("headroom._pt_clear") as mock_clear:
-            _run_repl(_state(), ["/clear-screen"])
+            _run_repl(_state(), ["cls"])
         mock_clear.assert_called_once()
 
     def test_exit_raises_systemexit(self):
