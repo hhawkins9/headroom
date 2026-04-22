@@ -92,6 +92,9 @@ _CONTROL_RE = re.compile(
 def _strip_controls(s: str) -> str:
     return _CONTROL_RE.sub("", s)
 
+_HEADER_RE = re.compile(r"^(#{1,6})\s+(.*)")
+_BOLD_RE = re.compile(r"\*\*([^*\n]+?)\*\*")
+
 # Unconditionally reset terminal reporting modes on exit. Libraries in the
 # stack (prompt_toolkit, Rich Live alt-screen) can leave focus reporting
 # (\033[?1004h) or mouse tracking enabled if teardown is skipped — SIGTERM,
@@ -387,7 +390,20 @@ class CodeBlockStreamer:
                 self._code_lines = []
                 self._write_status()
                 return
-            text = line + ("\n" if terminated else "")
+            if terminated and self._wrap_enabled:
+                m = _HEADER_RE.match(line)
+                if m:
+                    self._flush_word_buf()
+                    if self._col > 0:
+                        sys.stdout.write("\n")
+                        self._col = 0
+                    sys.stdout.write(f"{BOLD}{m.group(2)}{RESET}\n")
+                    sys.stdout.flush()
+                    return
+            if self._wrap_enabled:
+                text = _BOLD_RE.sub(f"{BOLD}\\1{RESET}", line) + ("\n" if terminated else "")
+            else:
+                text = line + ("\n" if terminated else "")
             self._col, self._word_buf = _wrap_write(
                 text, self._col, self._word_buf, enabled=self._wrap_enabled
             )
