@@ -83,7 +83,7 @@ to pick up the variant's declared `num_ctx`, so the status line and
 headroom meter track the right window automatically. Conversation history
 carries over across the switch — useful for handoff workflows (draft on a
 small model, polish on a larger one). The switch notice reports how many
-messages and tokens are being carried; run `/clear` first if you want a
+messages and tokens are being carried; run `clear` first if you want a
 fresh start on the new model.
 
 ### Running tests
@@ -109,8 +109,8 @@ headroom --help
 | `/save <filename>`, `/sv` | Save conversation to `~/.config/headroom/conversations/`   |
 | `/load [filename]`, `/ld` | Load a saved conversation (no arg lists available files)   |
 | `/copy <n>`, `/cp`        | Copy code block N from the most recent reply to clipboard  |
-| `/clear`                  | Wipe conversation history and token counter                |
-| `/clear-screen`, `/cls`   | Clear the terminal screen                                  |
+| `clear`                   | Wipe conversation history and token counter                |
+| `cls`                     | Clear the terminal screen                                  |
 | `/think [on\|off\|auto]`  | Toggle model thinking mid-session                          |
 | `/model [name]`, `/m`     | Show current variant, or switch to `name` mid-conversation |
 | `/models`                 | List locally available Ollama models (Gemma 4 and others)  |
@@ -166,7 +166,7 @@ and generation speed:
 ```
 
 Dim until 70%, yellow at 70–90%, red above 90%. The `tok/s` segment is
-omitted on the first turn after `/clear` or `/load`, when no measurement
+omitted on the first turn after `clear` or `/load`, when no measurement
 exists yet.
 
 Each assistant turn is prefixed with a dim model-name gutter (e.g.
@@ -211,7 +211,7 @@ the `version` field guards against schema drift.
 /load tuesday-debug
 ```
 
-`/load` refuses to run if the current conversation is non-empty — run `/clear`
+`/load` refuses to run if the current conversation is non-empty — run `clear`
 first. It validates the schema version and message shape before touching state,
 and warns if the file was saved with a different variant than the current
 session (tokenization and context sizes may differ between Gemma 4 Modelfile

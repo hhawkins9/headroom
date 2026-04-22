@@ -177,7 +177,7 @@ for _sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
 _console = Console(soft_wrap=True, highlight=False)
 
 SLASH_COMMANDS = [
-    "/help", "/h", "/info", "/clear", "/clear-screen", "/cls",
+    "/help", "/h", "/info",
     "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think",
     "/model", "/m", "/models", "/exit", "/bye",
 ]
@@ -209,7 +209,7 @@ class ChatState:
     context_tokens: int = 0  # authoritative: last turn's prompt_eval_count + eval_count
     pending_warmup: bool = False  # set after /load; first turn pays a full prompt eval
     # Fenced code blocks extracted from assistant replies this session.
-    # Accumulates across turns; indexed from 1 by /copy. Cleared by /clear
+    # Accumulates across turns; indexed from 1 by /copy. Cleared by `clear`
     # and when loading a saved conversation.
     last_blocks: list[dict[str, str]] = field(default_factory=list)
     last_eval_count: int = 0
@@ -222,7 +222,7 @@ class ChatState:
         self.resolved_model_cfg = _resolve_model_config(self.host, self.model)
 
     def reset(self) -> None:
-        """Wipe conversation history and token counter. Used by /clear."""
+        """Wipe conversation history and token counter. Used by `clear`."""
         self.messages = []
         self.context_tokens = 0
         self.pending_warmup = False
@@ -656,7 +656,7 @@ def do_model(state: ChatState, raw_arg: str) -> None:
     n_msgs = len(state.messages)
     if n_msgs:
         noun = "message" if n_msgs == 1 else "messages"
-        carry = f"keeping {n_msgs} {noun} / {state.context_tokens:,} tokens — /clear to reset"
+        carry = f"keeping {n_msgs} {noun} / {state.context_tokens:,} tokens — clear to reset"
         _console.print(f"switched to {name}  ({new_ctx:,} ctx — {carry})", style="dim")
     else:
         _console.print(f"switched to {name}  ({new_ctx:,} ctx)", style="dim")
@@ -896,8 +896,8 @@ def print_help() -> None:
         "  /save, /sv <filename> save conversation to ~/.config/headroom/conversations/\n"
         "  /load, /ld [filename] load a saved conversation (no arg lists files)\n"
         "  /copy, /cp <n>        copy code block N from this session\n"
-        "  /clear                clear conversation history and token counter\n"
-        "  /clear-screen, /cls   clear the terminal screen\n"
+        "  clear                 clear conversation history and token counter\n"
+        "  cls                   clear the terminal screen\n"
         "  /think [on|off|auto]  toggle model thinking mid-session\n"
         "  /model, /m [name]     show current model or switch to <name>\n"
         "  /models               list locally available Ollama models\n"
@@ -971,7 +971,7 @@ def do_load(state: ChatState, raw_name: str) -> None:
     if state.messages:
         print(
             f"{RED}refusing to load: current conversation is not empty. "
-            f"Run /clear first.{RESET}"
+            f"Run clear first.{RESET}"
         )
         return
 
@@ -1190,6 +1190,14 @@ def repl(state: ChatState) -> None:
             if not line:
                 continue
 
+        if line == "clear":
+            state.reset()
+            _console.print("conversation cleared", style="dim")
+            continue
+        if line == "cls":
+            _pt_clear()
+            continue
+
         if line.startswith("/"):
             parts = line.split(None, 1)
             cmd = parts[0].lower()
@@ -1199,17 +1207,12 @@ def repl(state: ChatState) -> None:
                 print_help()
             elif cmd == "/info":
                 print_info(state)
-            elif cmd == "/clear":
-                state.reset()
-                _console.print("conversation cleared", style="dim")
             elif cmd in ("/save", "/sv"):
                 do_save(state, arg)
             elif cmd in ("/load", "/ld"):
                 do_load(state, arg)
             elif cmd in ("/copy", "/cp"):
                 do_copy(state, arg)
-            elif cmd in ("/clear-screen", "/cls"):
-                _pt_clear()
             elif cmd == "/think":
                 if arg.lower() in ("on", "true", "1"):
                     state.think = True
