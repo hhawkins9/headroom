@@ -96,6 +96,43 @@ def _strip_controls(s: str) -> str:
 _HEADER_RE = re.compile(r"^(#{1,6})\s+(.*)")
 _BOLD_RE = re.compile(r"\*\*([^*\n]+?)\*\*")
 
+# Category-5 LaTeX only: relational/mapping symbols that render cleanly as
+# Unicode in a monospace terminal. Equations, matrices, etc. stay raw — see
+# plans/shipped/latex-symbols.md for the scoping rationale.
+_LATEX_SPAN_RE = re.compile(r"\$([^$\n]+?)\$")
+_LATEX_TEXT_RE = re.compile(r"\\text\{([^{}]*)\}")
+_LATEX_SYMBOLS = {
+    r"\to":             "→",
+    r"\rightarrow":     "→",
+    r"\leftarrow":      "←",
+    r"\leftrightarrow": "↔",
+    r"\Rightarrow":     "⇒",
+    r"\Leftarrow":      "⇐",
+    r"\Leftrightarrow": "⇔",
+    r"\mapsto":         "↦",
+}
+# Presence of any marker → span is structural math, leave raw.
+_LATEX_SKIP_MARKERS = (
+    r"\frac", r"\sqrt", r"\begin", r"\displaystyle",
+    r"\sum", r"\int", r"\prod", r"\lim",
+    r"\mathbb", r"\mathcal", r"\mathrm",
+    "^", "_",
+)
+
+
+def _latex_replace(match: "re.Match[str]") -> str:
+    body = match.group(1)
+    if "\\" not in body:
+        return match.group(0)
+    if any(marker in body for marker in _LATEX_SKIP_MARKERS):
+        return match.group(0)
+    out = _LATEX_TEXT_RE.sub(r"\1", body)
+    for cmd in sorted(_LATEX_SYMBOLS, key=len, reverse=True):
+        out = out.replace(cmd, _LATEX_SYMBOLS[cmd])
+    if "\\" in out:
+        return match.group(0)
+    return out
+
 # Unconditionally reset terminal reporting modes on exit. Libraries in the
 # stack (prompt_toolkit, Rich Live alt-screen) can leave focus reporting
 # (\033[?1004h) or mouse tracking enabled if teardown is skipped — SIGTERM,
@@ -351,21 +388,29 @@ class CodeBlockStreamer:
 
     def _safe_partial_len(self, s: str) -> int:
         """Prefix of s safe to stream now. Holds markdown constructs
-        (headers at line start, bold spans) so _handle_line can style
-        the full line once \\n arrives."""
+        (headers at line start, bold spans, category-5 LaTeX spans)
+        so _handle_line can style the full line once \\n arrives."""
         if not self._wrap_enabled:
             return len(s)
         # Header candidate: `#` at a fresh visible line start.
         if self._col == 0 and not self._word_buf and s.startswith("#"):
             return 0
+        candidates = [len(s)]
         # Bold: hold from the first `**` onward.
         i = s.find("**")
         if i >= 0:
-            return i
+            candidates.append(i)
         # Trailing lone `*` might grow into `**` on the next chunk.
         if s.endswith("*"):
-            return len(s) - 1
-        return len(s)
+            candidates.append(len(s) - 1)
+        # LaTeX span: hold from `$\` onward (category-5 candidate).
+        i = s.find("$\\")
+        if i >= 0:
+            candidates.append(i)
+        # Trailing `$` might grow into `$\` on the next chunk.
+        if s.endswith("$"):
+            candidates.append(len(s) - 1)
+        return min(candidates)
 
     @staticmethod
     def _could_be_fence(s: str) -> bool:
@@ -422,7 +467,8 @@ class CodeBlockStreamer:
                     sys.stdout.flush()
                     return
             if self._wrap_enabled:
-                text = _BOLD_RE.sub(f"{BOLD}\\1{RESET}", line) + ("\n" if terminated else "")
+                text = _LATEX_SPAN_RE.sub(_latex_replace, line)
+                text = _BOLD_RE.sub(f"{BOLD}\\1{RESET}", text) + ("\n" if terminated else "")
             else:
                 text = line + ("\n" if terminated else "")
             self._col, self._word_buf = _wrap_write(
