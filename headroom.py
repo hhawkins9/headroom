@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-headroom — a terminal chat client for Gemma 4 on Ollama, with context telemetry.
+headroom — a terminal chat client for Ollama, with context telemetry.
 
 Single-file. Requires prompt_toolkit for paste-aware input. See README.md for details.
 """
@@ -1262,7 +1262,7 @@ def repl(state: ChatState) -> None:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="headroom",
-        description="Terminal chat client for Gemma 4 on Ollama, with context telemetry.",
+        description="Terminal chat client for Ollama, with context telemetry.",
     )
     p.add_argument(
         "model",
@@ -1302,12 +1302,46 @@ def main() -> None:
     model = resolve_model(args.model, config)
 
     if not model:
-        print(
-            f"Error: no model specified.\n"
-            f"  Set 'default_model' in {CONFIG_FILE}, or pass a model name as an argument.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        check_ollama_alive(host)
+        models = list_local_models(host)
+        if not models:
+            print(
+                f"Error: no local models found.\n"
+                f"  Run `ollama pull <model>` first, or set 'default_model' in {CONFIG_FILE}.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        print(f"{BOLD}Select a model:{RESET}")
+        for i, m in enumerate(models, 1):
+            marker = " > " if m == config.get("default_model") else "   "
+            default_tag = " (default)" if m == config.get("default_model") else ""
+            print(f"  {marker}{i}. {m}{default_tag}")
+        while True:
+            try:
+                choice = input("  > ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                sys.exit(0)
+            if not choice:
+                default = config.get("default_model")
+                if default and default in models:
+                    model = default
+                    break
+                continue
+            try:
+                idx = int(choice)
+            except ValueError:
+                # Try matching by name prefix
+                matches = [m for m in models if choice.lower() in m.lower()]
+                if len(matches) == 1:
+                    model = matches[0]
+                    break
+                print(f"  No match for {choice!r}. Enter a number or type part of the name.")
+                continue
+            if 1 <= idx <= len(models):
+                model = models[idx - 1]
+                break
+            print(f"  Invalid choice. Enter a number between 1 and {len(models)}.")
 
     check_ollama_alive(host)
     num_ctx = get_model_context_window(host, model)
