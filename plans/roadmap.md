@@ -7,11 +7,18 @@
 
 ## Next up
 
-1. **`turn-separators`** — richer assistant separator
+1. **`think-display`** — unified thinking pipeline for both
+   Ollama-native `msg["thinking"]` and qwen-style raw
+   `<think>…</think>` tags in `content`. Adds a
+   `/think-show [hide|dim|full]` command (alias `/ts`) and
+   a `_ThinkSplitter` streaming state machine so qwen's
+   chain-of-thought renders like gemma's rather than leaking
+   raw tags. See `plans/think-display.md`.
+2. **`turn-separators`** — richer assistant separator
    (`model · turn N · HH:MM ────`) and timed thinking→prose
    transition (`── thought for X.Ys ──`). Small, single-file,
    cosmetic. See `plans/turn-separators.md`.
-2. **`prose-polish`** — inline code, list markers,
+3. **`prose-polish`** — inline code, list markers,
    blockquotes, horizontal rules. Four markdown constructs
    on the regex-substitution pipeline. See
    `plans/prose-polish.md`. **Two items to drop before it
@@ -21,13 +28,13 @@
    at [headroom.py:1179](headroom.py:1179) — owned by
    `reactive-prompt`. The remaining four markdown items
    stand unchanged.
-3. **`reactive-prompt`** — upgrade the REPL prompt into a
+4. **`reactive-prompt`** — upgrade the REPL prompt into a
    live signal: color reflects context fill (reusing
    toolbar thresholds), glyph reflects resolved think state
    (`>` for off, `❯` for on). See
    `plans/reactive-prompt.md`. Stacks after `prose-polish`;
    owns the prompt glyph going forward.
-4. **`bottom-anchored-input`** — pin the `>` input and
+5. **`bottom-anchored-input`** — pin the `>` input and
    toolbar to the terminal's bottom row as a shaded panel,
    converting the REPL from `PromptSession` to a full-screen
    prompt_toolkit `Application`. Large rewrite; real
@@ -36,9 +43,13 @@
 
 ### Why this order
 
-Three small plans, two collision points, and one natural
-ordering falls out:
+Four plans, two collision points, and one natural ordering
+falls out:
 
+- `think-display` is first because it fixes a visible bug
+  (raw `<think>` tags on qwen) and adds the display-mode
+  knob independently of any cosmetic work. No collisions
+  with the other plans; ships on its own branch.
 - `turn-separators` owns [headroom.py:794](headroom.py:794)
   (thinking→prose transition label). `prose-polish` also
   wanted to touch that line — it loses.
@@ -52,7 +63,7 @@ ordering falls out:
   so it sits after `prose-polish` rather than blocking on
   it.
 
-Shipping `turn-separators` first means both collision edits
+Shipping `turn-separators` second means both collision edits
 in `prose-polish` are clean strikes (delete two sections)
 rather than churn-and-rewrite. Turn numbering is also
 independently motivated: useful in scrollback regardless of
