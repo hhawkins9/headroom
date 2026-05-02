@@ -336,6 +336,78 @@ def _wrap_write(
     return col, word_buf
 
 
+# ---------- think-tag splitter ----------
+
+
+class _ThinkSplitter:
+    """Splits a content stream on <think>...</think> tags.
+
+    Holds at most 7 chars of partial-tag prefix between feeds.
+    Yields (kind, text) tuples where kind is "thinking" or "content".
+    Malformed or nested tags flush as the surrounding kind — no nested-state
+    pretzels. Unclosed <think> at flush() drains as "thinking".
+    """
+
+    _OPEN = "<think>"
+    _CLOSE = "</think>"
+
+    def __init__(self) -> None:
+        self.in_think = False
+        self.buf = ""  # partial "<" or "</" prefix held across chunk boundary
+
+    def feed(self, piece: str) -> Iterator[tuple[str, str]]:
+        text = self.buf + piece
+        self.buf = ""
+        i = 0
+        while i < len(text):
+            if not self.in_think:
+                j = text.find("<", i)
+                if j < 0:
+                    yield ("content", text[i:])
+                    return
+                if j > i:
+                    yield ("content", text[i:j])
+                if len(text) - j < len(self._OPEN):
+                    self.buf = text[j:]
+                    return
+                if text[j : j + len(self._OPEN)] == self._OPEN:
+                    self.in_think = True
+                    i = j + len(self._OPEN)
+                else:
+                    yield ("content", "<")
+                    i = j + 1
+            else:
+                j = text.find("</", i)
+                if j < 0:
+                    # A trailing "<" might be the start of "</think>"; buffer it.
+                    tail = text[i:]
+                    if tail.endswith("<"):
+                        if len(tail) > 1:
+                            yield ("thinking", tail[:-1])
+                        self.buf = "<"
+                    else:
+                        yield ("thinking", tail)
+                    return
+                if j > i:
+                    yield ("thinking", text[i:j])
+                if len(text) - j < len(self._CLOSE):
+                    self.buf = text[j:]
+                    return
+                if text[j : j + len(self._CLOSE)] == self._CLOSE:
+                    self.in_think = False
+                    i = j + len(self._CLOSE)
+                else:
+                    yield ("thinking", "</")
+                    i = j + 2
+
+    def flush(self) -> Iterator[tuple[str, str]]:
+        """Emit any held buffer at end-of-stream as the surrounding kind."""
+        if self.buf:
+            kind = "thinking" if self.in_think else "content"
+            yield (kind, self.buf)
+            self.buf = ""
+
+
 # ---------- streaming code-block renderer ----------
 
 
