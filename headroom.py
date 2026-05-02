@@ -179,7 +179,7 @@ _console = Console(soft_wrap=True, highlight=False)
 
 SLASH_COMMANDS = [
     "/help", "/h", "/info",
-    "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think",
+    "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think", "/think-show", "/ts",
     "/model", "/m", "/models", "/exit", "/bye",
 ]
 
@@ -1027,11 +1027,12 @@ def render_toolbar(state: ChatState) -> ANSI:
 
 def print_info(state: ChatState) -> None:
     think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
-    print(f"{BOLD}model{RESET}    {state.model}")
-    print(f"{BOLD}host{RESET}     {state.host}")
-    print(f"{BOLD}ctx{RESET}      {state.context_tokens:,} / {state.num_ctx:,} tokens")
-    print(f"{BOLD}messages{RESET} {len(state.messages)}")
-    print(f"{BOLD}think{RESET}    {think_val}")
+    print(f"{BOLD}model{RESET}      {state.model}")
+    print(f"{BOLD}host{RESET}       {state.host}")
+    print(f"{BOLD}ctx{RESET}        {state.context_tokens:,} / {state.num_ctx:,} tokens")
+    print(f"{BOLD}messages{RESET}   {len(state.messages)}")
+    print(f"{BOLD}think{RESET}      {think_val}")
+    print(f"{BOLD}think-show{RESET} {state.think_display}")
 
 
 def print_help() -> None:
@@ -1042,7 +1043,8 @@ def print_help() -> None:
         "  /copy, /cp <n>        copy code block N from this session\n"
         "  clear                 clear conversation history and token counter\n"
         "  cls                   clear the terminal screen\n"
-        "  /think [on|off|auto]  toggle model thinking mid-session\n"
+        "  /think [on|off|auto]             toggle model thinking mid-session\n"
+        "  /think-show, /ts [hide|dim|full] how to display chain-of-thought\n"
         "  /model, /m [name]     show current model or switch to <name>\n"
         "  /models               list locally available Ollama models\n"
         "  /info                 show model, host, context usage\n"
@@ -1369,6 +1371,18 @@ def repl(state: ChatState) -> None:
                     continue
                 think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
                 _console.print(f"think set to {think_val}", style="dim")
+            elif cmd in ("/think-show", "/ts"):
+                v = arg.lower()
+                if v in ("hide", "h"):
+                    state.think_display = "hide"
+                elif v in ("dim", "d", ""):
+                    state.think_display = "dim"
+                elif v in ("full", "f"):
+                    state.think_display = "full"
+                else:
+                    print(f"{RED}usage: /think-show [hide|dim|full]{RESET}")
+                    continue
+                _console.print(f"think-show set to {state.think_display}", style="dim")
             elif cmd in ("/model", "/m"):
                 do_model(state, arg)
             elif cmd == "/models":
