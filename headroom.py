@@ -786,6 +786,13 @@ def _render_thinking(
 ) -> None:
     if state.think_display == "hide":
         return
+    if not ctx.was_thinking:
+        # Defer header / styling until we see non-whitespace. Pure-whitespace
+        # thinking envelopes (qwen's "<think>\n\n</think>") produce no output,
+        # no separator, no header.
+        text = text.lstrip()
+        if not text:
+            return
     if ctx.first_token:
         ctx.spinner.stop()
         trail = "─" * max(1, _console.width - len(state.model) - 3)
@@ -829,6 +836,11 @@ def _render_content(
         ctx.was_thinking = False
         ctx.thinking_from_tags = False
         ctx.thinking_col = 0
+        # Eat leading whitespace from the first content chunk after thinking
+        # (qwen often emits "</think>\n\n<actual response>").
+        text = text.lstrip()
+        if not text:
+            return
     ctx.assistant_content += text
     streamer.feed(text)
 
