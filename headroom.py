@@ -25,7 +25,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion, WordCompleter
@@ -179,7 +179,7 @@ _console = Console(soft_wrap=True, highlight=False)
 
 SLASH_COMMANDS = [
     "/help", "/h", "/info",
-    "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think",
+    "/save", "/sv", "/load", "/ld", "/copy", "/cp", "/think", "/think-show", "/ts",
     "/model", "/m", "/models", "/exit", "/bye",
 ]
 
@@ -206,6 +206,7 @@ class ChatState:
     host: str
     num_ctx: int
     think: bool | None = None  # None = let Ollama decide; False = suppress thinking
+    think_display: Literal["hide", "dim", "full"] = "dim"
     messages: list[dict[str, str]] = field(default_factory=list)
     context_tokens: int = 0  # authoritative: last turn's prompt_eval_count + eval_count
     pending_warmup: bool = False  # set after /load; first turn pays a full prompt eval
@@ -334,6 +335,78 @@ def _wrap_write(
         sys.stdout.write("".join(out))
         sys.stdout.flush()
     return col, word_buf
+
+
+# ---------- think-tag splitter ----------
+
+
+class _ThinkSplitter:
+    """Splits a content stream on <think>...</think> tags.
+
+    Holds at most 7 chars of partial-tag prefix between feeds.
+    Yields (kind, text) tuples where kind is "thinking" or "content".
+    Malformed or nested tags flush as the surrounding kind — no nested-state
+    pretzels. Unclosed <think> at flush() drains as "thinking".
+    """
+
+    _OPEN = "<think>"
+    _CLOSE = "</think>"
+
+    def __init__(self) -> None:
+        self.in_think = False
+        self.buf = ""  # partial "<" or "</" prefix held across chunk boundary
+
+    def feed(self, piece: str) -> Iterator[tuple[str, str]]:
+        text = self.buf + piece
+        self.buf = ""
+        i = 0
+        while i < len(text):
+            if not self.in_think:
+                j = text.find("<", i)
+                if j < 0:
+                    yield ("content", text[i:])
+                    return
+                if j > i:
+                    yield ("content", text[i:j])
+                if len(text) - j < len(self._OPEN):
+                    self.buf = text[j:]
+                    return
+                if text[j : j + len(self._OPEN)] == self._OPEN:
+                    self.in_think = True
+                    i = j + len(self._OPEN)
+                else:
+                    yield ("content", "<")
+                    i = j + 1
+            else:
+                j = text.find("</", i)
+                if j < 0:
+                    # A trailing "<" might be the start of "</think>"; buffer it.
+                    tail = text[i:]
+                    if tail.endswith("<"):
+                        if len(tail) > 1:
+                            yield ("thinking", tail[:-1])
+                        self.buf = "<"
+                    else:
+                        yield ("thinking", tail)
+                    return
+                if j > i:
+                    yield ("thinking", text[i:j])
+                if len(text) - j < len(self._CLOSE):
+                    self.buf = text[j:]
+                    return
+                if text[j : j + len(self._CLOSE)] == self._CLOSE:
+                    self.in_think = False
+                    i = j + len(self._CLOSE)
+                else:
+                    yield ("thinking", "</")
+                    i = j + 2
+
+    def flush(self) -> Iterator[tuple[str, str]]:
+        """Emit any held buffer at end-of-stream as the surrounding kind."""
+        if self.buf:
+            kind = "thinking" if self.in_think else "content"
+            yield (kind, self.buf)
+            self.buf = ""
 
 
 # ---------- streaming code-block renderer ----------
@@ -690,6 +763,88 @@ def do_models(state: ChatState) -> None:
         print(f"{marker}{n}")
 
 
+# ---------- streaming chat helpers ----------
+
+
+@dataclass
+class _StreamCtx:
+    spinner: Any
+    wrap_enabled: bool
+    first_token: bool = True
+    was_thinking: bool = False
+    thinking_from_tags: bool = False
+    thinking_col: int = 0
+    thinking_word_buf: str = ""
+    assistant_content: str = ""
+
+
+def _render_thinking(
+    state: ChatState,
+    text: str,
+    ctx: _StreamCtx,
+    from_tags: bool = False,
+) -> None:
+    if state.think_display == "hide" or state.think is False:
+        return
+    if not ctx.was_thinking:
+        # Defer header / styling until we see non-whitespace. Pure-whitespace
+        # thinking envelopes (qwen's "<think>\n\n</think>") produce no output,
+        # no separator, no header.
+        text = text.lstrip()
+        if not text:
+            return
+    if ctx.first_token:
+        ctx.spinner.stop()
+        trail = "─" * max(1, _console.width - len(state.model) - 3)
+        _console.print(f"{state.model} {trail}", style="dim green")
+        ctx.first_token = False
+    if not ctx.was_thinking:
+        if state.think_display == "dim":
+            print(f"{DIM}{ITALIC}", end="", flush=True)
+        elif state.think_display == "full" and from_tags:
+            sys.stdout.write("<think>")
+            sys.stdout.flush()
+        ctx.was_thinking = True
+        ctx.thinking_from_tags = from_tags
+    ctx.thinking_col, ctx.thinking_word_buf = _wrap_write(
+        text, ctx.thinking_col, ctx.thinking_word_buf, enabled=ctx.wrap_enabled
+    )
+
+
+def _render_content(
+    state: ChatState,
+    text: str,
+    ctx: _StreamCtx,
+    streamer: "CodeBlockStreamer",
+) -> None:
+    if ctx.first_token:
+        ctx.spinner.stop()
+        trail = "─" * max(1, _console.width - len(state.model) - 3)
+        _console.print(f"{state.model} {trail}", style="dim green")
+        ctx.first_token = False
+    elif ctx.was_thinking:
+        if ctx.thinking_word_buf:
+            sys.stdout.write(ctx.thinking_word_buf)
+            ctx.thinking_word_buf = ""
+        if state.think_display == "dim":
+            print(f"{RESET}\n{DIM}---{RESET}\n", flush=True)
+        else:  # "full"
+            if ctx.thinking_from_tags:
+                sys.stdout.write("</think>")
+                sys.stdout.flush()
+            print(f"\n{DIM}---{RESET}\n", flush=True)
+        ctx.was_thinking = False
+        ctx.thinking_from_tags = False
+        ctx.thinking_col = 0
+        # Eat leading whitespace from the first content chunk after thinking
+        # (qwen often emits "</think>\n\n<actual response>").
+        text = text.lstrip()
+        if not text:
+            return
+    ctx.assistant_content += text
+    streamer.feed(text)
+
+
 # ---------- streaming chat ----------
 
 
@@ -719,7 +874,6 @@ def stream_chat(state: ChatState, user_message: str) -> None:
     if think_val is not None:
         payload["think"] = think_val
 
-    assistant_content = ""
     prompt_eval_count = 0
     eval_count = 0
     eval_duration_ns = 0
@@ -743,11 +897,8 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         print(f"\n{RED}Error: request to Ollama failed: {e}{RESET}", file=sys.stderr)
         return
 
-    first_token = True
-    was_thinking = False
-    wrap_enabled = sys.stdout.isatty()
-    thinking_col = 0
-    thinking_word_buf = ""
+    ctx = _StreamCtx(spinner=spinner, wrap_enabled=sys.stdout.isatty())
+    splitter = _ThinkSplitter()
     try:
         for line in resp:
             if not line:
@@ -767,40 +918,25 @@ def stream_chat(state: ChatState, user_message: str) -> None:
 
             thought = _strip_controls(msg.get("thinking", ""))
             if thought:
-                if first_token:
-                    spinner.stop()
-                    trail = "─" * max(1, _console.width - len(state.model) - 3)
-                    _console.print(f"{state.model} {trail}", style="dim green")
-                    first_token = False
-                    was_thinking = True
-                    print(f"{DIM}{ITALIC}", end="", flush=True)
-                thinking_col, thinking_word_buf = _wrap_write(
-                    thought, thinking_col, thinking_word_buf, enabled=wrap_enabled
-                )
+                _render_thinking(state, thought, ctx, from_tags=False)
 
             piece = _strip_controls(msg.get("content", ""))
             if piece:
-                if first_token:
-                    spinner.stop()
-                    trail = "─" * max(1, _console.width - len(state.model) - 3)
-                    _console.print(f"{state.model} {trail}", style="dim green")
-                    first_token = False
-                elif was_thinking:
-                    # Flush any half-word left in the thinking trail before
-                    # the separator so it doesn't land after the divider.
-                    if thinking_word_buf:
-                        sys.stdout.write(thinking_word_buf)
-                        thinking_word_buf = ""
-                    print(f"{RESET}\n{DIM}---{RESET}\n", flush=True)
-                    was_thinking = False
-                    thinking_col = 0
-                assistant_content += piece
-                streamer.feed(piece)
+                for kind, text in splitter.feed(piece):
+                    if kind == "thinking":
+                        _render_thinking(state, text, ctx, from_tags=True)
+                    else:
+                        _render_content(state, text, ctx, streamer)
 
             if chunk.get("done"):
                 prompt_eval_count = chunk.get("prompt_eval_count", 0)
                 eval_count = chunk.get("eval_count", 0)
                 eval_duration_ns = chunk.get("eval_duration", 0)
+                for kind, text in splitter.flush():
+                    if kind == "thinking":
+                        _render_thinking(state, text, ctx, from_tags=True)
+                    else:
+                        _render_content(state, text, ctx, streamer)
                 break
     except KeyboardInterrupt:
         spinner.stop()
@@ -815,6 +951,8 @@ def stream_chat(state: ChatState, user_message: str) -> None:
         except Exception:
             pass
         streamer.finish()
+
+    assistant_content = ctx.assistant_content
 
     # Ensure we end on a newline before the status line.
     if assistant_content and not assistant_content.endswith("\n"):
@@ -901,11 +1039,12 @@ def render_toolbar(state: ChatState) -> ANSI:
 
 def print_info(state: ChatState) -> None:
     think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
-    print(f"{BOLD}model{RESET}    {state.model}")
-    print(f"{BOLD}host{RESET}     {state.host}")
-    print(f"{BOLD}ctx{RESET}      {state.context_tokens:,} / {state.num_ctx:,} tokens")
-    print(f"{BOLD}messages{RESET} {len(state.messages)}")
-    print(f"{BOLD}think{RESET}    {think_val}")
+    print(f"{BOLD}model{RESET}      {state.model}")
+    print(f"{BOLD}host{RESET}       {state.host}")
+    print(f"{BOLD}ctx{RESET}        {state.context_tokens:,} / {state.num_ctx:,} tokens")
+    print(f"{BOLD}messages{RESET}   {len(state.messages)}")
+    print(f"{BOLD}think{RESET}      {think_val}")
+    print(f"{BOLD}think-show{RESET} {state.think_display}")
 
 
 def print_help() -> None:
@@ -917,6 +1056,7 @@ def print_help() -> None:
         "  clear                 clear conversation history and token counter\n"
         "  cls                   clear the terminal screen\n"
         "  /think [on|off|auto]  toggle model thinking mid-session\n"
+        "  /ts [hide|dim|full]   how chain-of-thought is shown (alias /think-show)\n"
         "  /model, /m [name]     show current model or switch to <name>\n"
         "  /models               list locally available Ollama models\n"
         "  /info                 show model, host, context usage\n"
@@ -1243,6 +1383,18 @@ def repl(state: ChatState) -> None:
                     continue
                 think_val = "on" if state.think is True else ("off" if state.think is False else "auto")
                 _console.print(f"think set to {think_val}", style="dim")
+            elif cmd in ("/think-show", "/ts"):
+                v = arg.lower()
+                if v in ("hide", "h"):
+                    state.think_display = "hide"
+                elif v in ("dim", "d", ""):
+                    state.think_display = "dim"
+                elif v in ("full", "f"):
+                    state.think_display = "full"
+                else:
+                    print(f"{RED}usage: /think-show [hide|dim|full]{RESET}")
+                    continue
+                _console.print(f"think-show set to {state.think_display}", style="dim")
             elif cmd in ("/model", "/m"):
                 do_model(state, arg)
             elif cmd == "/models":
