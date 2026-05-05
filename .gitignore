@@ -6,7 +6,6 @@ __pycache__/
 .env
 conversations/
 config.json
-plans/
 
 # Test artifacts
 .pytest_cache/
