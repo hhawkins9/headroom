@@ -784,7 +784,7 @@ def _render_thinking(
     ctx: _StreamCtx,
     from_tags: bool = False,
 ) -> None:
-    if state.think_display == "hide":
+    if state.think_display == "hide" or state.think is False:
         return
     if not ctx.was_thinking:
         # Defer header / styling until we see non-whitespace. Pure-whitespace
