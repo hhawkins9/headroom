@@ -6,9 +6,6 @@ context telemetry plus quality-of-life commands on top of Ollama's `/api/chat`.
 
 Single Python file, with `rich` and `prompt_toolkit` for terminal UI.
 
-The README uses Gemma 4 models in examples, but everything works with any model
-Ollama has locally — Llama, Mistral, Qwen, etc.
-
 > **Why `headroom` and not `chat`?** macOS ships a `/usr/sbin/chat` binary (a
 > legacy PPP dial-up utility). Naming the command `chat` would shadow it.
 > `headroom` is the project name and the binary name. The *headroom* itself
@@ -46,7 +43,7 @@ chmod +x headroom.py
 ln -s "$PWD/headroom.py" ~/bin/headroom   # or /usr/local/bin, ~/.local/bin, etc.
 
 # Pull a model (or skip — `headroom` will prompt you to pick one):
-ollama pull gemma4:26b
+ollama pull llama3.2:3b
 
 # Optional: create a config
 mkdir -p ~/.config/headroom
@@ -55,6 +52,16 @@ cp config.example.json ~/.config/headroom/config.json
 
 Ollama must be running (`ollama serve`, or via the desktop app).
 
+## Usage
+
+```bash
+headroom                           # launch — picks a model interactively if none configured
+headroom llama3.2:3b               # launch with a specific model
+headroom --host http://remote-host:11434   # point at a different Ollama host
+headroom --think true              # force thinking on (or false to disable)
+headroom --help
+```
+
 ### Modelfile variants
 
 Build custom model variants with an Ollama Modelfile — different system prompts,
@@ -62,41 +69,24 @@ Build custom model variants with an Ollama Modelfile — different system prompt
 
 ```
 # Modelfile.terse
-FROM gemma4:26b
+FROM llama3.2:3b
 SYSTEM "Answer in as few words as possible. No preamble, no caveats."
 PARAMETER num_ctx 16384
 PARAMETER temperature 0.3
 ```
 
 ```bash
-ollama create gemma4-terse -f Modelfile.terse
-headroom gemma4-terse
+ollama create llama3-terse -f Modelfile.terse
+headroom llama3-terse
 ```
 
 Switch between variants mid-session with `/model <name>`; `/models` lists
 everything Ollama has locally. headroom queries `/api/show` on each switch
-to pick up the variant's declared `num_ctx`, so the status line and
-headroom meter track the right window automatically. Conversation history
-carries over across the switch — useful for handoff workflows (draft on a
-small model, polish on a larger one). The switch notice reports how many
-messages and tokens are being carried; run `clear` first if you want a
-fresh start on the new model.
-
-### Running tests
-
-```bash
-python -m pytest tests/ -x -q
-```
-
-## Usage
-
-```bash
-headroom                           # launch — picks a model interactively if none configured
-headroom gemma4-terse              # launch with a specific model
-headroom --host http://remote-host:11434   # point at a different Ollama host
-headroom --think true              # force thinking on (or false to disable)
-headroom --help
-```
+to pick up the variant's declared `num_ctx`, so the context meter tracks the
+right window automatically. Conversation history carries over across the switch
+— useful for handoff workflows (draft on a small model, polish on a larger one).
+The switch notice reports how many messages and tokens are being carried; run
+`clear` first if you want a fresh start on the new model.
 
 ### REPL commands
 
@@ -108,8 +98,9 @@ headroom --help
 | `clear`                   | Wipe conversation history and token counter                |
 | `cls`                     | Clear the terminal screen                                  |
 | `/think [on\|off\|auto]`  | Toggle model thinking mid-session                          |
+| `/ts [hide\|dim\|full]`   | How chain-of-thought is shown (alias `/think-show`)        |
 | `/model [name]`, `/m`     | Show current variant, or switch to `name` mid-conversation |
-| `/models`                 | List locally available Ollama models                         |
+| `/models`                 | List locally available Ollama models                       |
 | `/info`                   | Show model, host, context window, current usage, think state |
 | `/help`, `/h`             | Show command list                                          |
 | `/exit`, `/bye`           | Exit                                                       |
@@ -118,24 +109,40 @@ headroom --help
 
 ### Markdown rendering
 
-Assistant prose is rendered as Markdown while streaming — bold, italic,
-headings, bullet lists, inline code — using Rich's `Live` display. Text
-appears in formatted chunks at ~12 Hz rather than token-by-token.
+Prose streams to the terminal as it arrives and is rendered on the fly — bold,
+italic, headings, bullet lists, numbered lists, inline code, blockquotes, and
+horizontal rules.
 
-Code blocks are unaffected: they still render as syntax-highlighted panels
-with `/copy N` titles. Thinking output is also unaffected.
+Code blocks render as syntax-highlighted Rich panels. The panel title shows the
+block number and language (e.g. `[1] python · /copy 1`) so the copy command is
+visible inline.
 
-### Code blocks
+Thinking output (chain-of-thought) is displayed according to the `/ts` setting:
+`dim` (default) renders it in a dimmed italic style; `hide` suppresses it
+entirely; `full` re-emits the raw `<think>…</think>` delimiters for inspection.
 
-Each code block is rendered in a syntax-highlighted panel. The panel title
-shows the block number and language (e.g. `[1] python · /copy 1`), so the
-copy command is visible right where you need it.
+### Bottom toolbar
 
-### Prompt indicator
+Context usage is shown in a persistent toolbar below the input, and updated
+after each response:
 
-A dim line below the `> ` input shows the active model and current
-context usage (e.g. `gemma4-terse · 31%`). Updates live as you switch
-models with `/model` or fill the context window.
+```
+████░░░░ 31%  ·  12,345 / 40,000 tokens  ·  42 tok/s
+```
+
+Dim under 70%, yellow at 70–90%, red above 90%. The `tok/s` segment is omitted
+on the first turn after `clear` or `/load`, when no measurement exists yet. In
+non-TTY mode (pipes), the same line is printed after each response instead.
+
+Each assistant turn opens with a dim model-name separator:
+
+```
+llama3.2:3b ─────────────────────────────────────
+```
+
+So it's clear which model produced which reply — useful when switching models
+mid-conversation with `/model`. `NO_COLOR=1` strips color throughout; token
+counts and percentages remain.
 
 ### Command history and slash completion
 
@@ -151,25 +158,6 @@ effect on ordinary prose input.
 Input uses `prompt_toolkit`, so paste-in multi-line blocks work naturally.
 To compose a multi-line message by hand, start and end it with a triple-quote
 (`"""`) — everything between is sent as one message.
-
-### Status line
-
-After every response you get a context usage indicator with a progress bar
-and generation speed:
-
-```
-████░░░░ 31%  ·  12,345 / 40,000 tokens  ·  42 tok/s
-```
-
-Dim until 70%, yellow at 70–90%, red above 90%. The `tok/s` segment is
-omitted on the first turn after `clear` or `/load`, when no measurement
-exists yet.
-
-Each assistant turn is prefixed with a dim model-name gutter (e.g.
-`gemma4:26b ────────────────`) so it's obvious which model produced which
-reply — useful when you `/model`-swap mid-conversation.
-Color output honors `NO_COLOR=1` — set it in the environment for plain
-output in pipes or minimal terminals.
 
 ### Save filenames
 
@@ -198,7 +186,7 @@ dots are rejected.
 }
 ```
 
-Saved files are also readable with `jq` and editable in any text editor —
+Saved files are readable with `jq` and editable in any text editor —
 the `version` field guards against schema drift.
 
 ### Loading a saved conversation
@@ -210,9 +198,9 @@ the `version` field guards against schema drift.
 `/load` refuses to run if the current conversation is non-empty — run `clear`
 first. It validates the schema version and message shape before touching state,
 and warns if the file was saved with a different model than the current session
-(tokenization and context sizes may differ between models, so the warning is
-worth heeding). The token counter resets to 0 and self-corrects on the next live
-response (Ollama's `prompt_eval_count` reports the true context size).
+(tokenization and context sizes may differ between models). The token counter
+resets to 0 and self-corrects on the next live response (Ollama's
+`prompt_eval_count` reports the true context size).
 
 Bare `/load` lists the files in `~/.config/headroom/conversations/`.
 
@@ -228,7 +216,7 @@ Bare `/load` lists the files in `~/.config/headroom/conversations/`.
 ```
 
 Set `default_model` to whichever model you reach for most — the base model, or a
-custom Modelfile build like `gemma4-terse`.
+custom Modelfile build like `llama3-terse`.
 
 **Precedence** (highest wins):
 1. CLI arg (`headroom <model>`, `--host`, `--think`)
@@ -247,8 +235,8 @@ variants built `FROM` a known base.
 
 1. Exact match on the model name in `MODEL_CONFIG`.
 2. Parent model from `/api/show` (`details.parent_model`, i.e. the `FROM`
-   line in the Modelfile) — so a custom build like `gemma4-terse` built
-   `FROM gemma4:26b` inherits `gemma4:26b`'s config automatically.
+   line in the Modelfile) — so a custom build built `FROM` a known base
+   inherits that base's config automatically.
 3. `DEFAULT_MODEL_CONFIG` — empty options, `think` deferred to Ollama.
 
 Explicit caller overrides always win: `--think` / `/think on|off` take
@@ -259,12 +247,7 @@ precedence over whatever the model config says.
 | Model | `flash_attention` | `think` | Why |
 |-------|------------------|---------|-----|
 | `gemma4:26b` | `true` | `true` | MoE; FA + thinking works well |
-| `gemma4:31b` | `false` | `false` | FA hangs at agentic prompt sizes ([ollama#15350](https://github.com/ollama/ollama/issues/15350), [#15368](https://github.com/ollama/ollama/issues/15368)); `think` off because ~15 tok/s without FA makes the thinking-token tax unacceptable |
-
-The Ollama server runs with `OLLAMA_FLASH_ATTENTION=1` globally.
-`flash_attention: false` in the per-request `options` overrides the
-server default — this is entirely client-side and doesn't require
-restarting `ollama serve`.
+| `gemma4:31b` | `false` | `false` | FA hangs at large prompt sizes ([ollama#15350](https://github.com/ollama/ollama/issues/15350), [#15368](https://github.com/ollama/ollama/issues/15368)); `think` off because without FA the thinking-token overhead is too high |
 
 **To add a model:** add an entry to `MODEL_CONFIG` in `headroom.py`:
 
@@ -300,14 +283,20 @@ session.
 ## Token counting
 
 Ollama's upstream API doesn't expose a tokenizer endpoint ([ollama/ollama#12030](https://github.com/ollama/ollama/pull/12030)
-is still open as of this writing). So context usage is read directly from each turn's
-final chunk: `context_tokens = prompt_eval_count + eval_count`. That's the
-server's own count of the prompt it just processed plus the response it
+is still open as of this writing). So context usage is read directly from each
+turn's final chunk: `context_tokens = prompt_eval_count + eval_count`. That's
+the server's own count of the prompt it just processed plus the response it
 generated — authoritative, and correct even after `/load` or cache misses
 (it's a *reading* each turn, not a running sum).
 
 If you `Ctrl+C` mid-stream, no authoritative count arrives, so the counter
 holds its prior value and self-corrects on the next completed turn.
+
+## Development
+
+```bash
+python -m pytest tests/ -x -q
+```
 
 ## Design non-goals (for v1)
 
