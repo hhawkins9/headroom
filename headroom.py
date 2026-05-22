@@ -41,7 +41,6 @@ from rich.syntax import Syntax
 # ---------- constants ----------
 
 DEFAULT_HOST = "http://localhost:11434"
-DEFAULT_MODEL = "gemma4:31b"  # used only as the parse_args help string fallback
 
 # Per-model request defaults. Worked around for two open Ollama bugs:
 #   - ollama/ollama#15350: FA hangs on gemma4:31b Dense at ~3-4K+ prompt eval
@@ -1420,7 +1419,7 @@ def parse_args() -> argparse.Namespace:
         "model",
         nargs="?",
         default=None,
-        help=f"Model to use (default from config, falls back to {DEFAULT_MODEL})",
+        help="Model to use (default from config, or interactive selection at startup)",
     )
     p.add_argument(
         "--host",
