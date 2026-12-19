@@ -1,16 +1,29 @@
 # headroom
 
-A terminal chat front-end for **any Ollama model**. Pick a local model at launch
-(or set one in config), switch mid-session with `/model`, and get cumulative
-context telemetry plus quality-of-life commands on top of Ollama's `/api/chat`.
+[![Tests](https://github.com/hhawkins9/headroom/actions/workflows/tests.yml/badge.svg)](https://github.com/hhawkins9/headroom/actions/workflows/tests.yml)
 
-Single Python file, with `rich` and `prompt_toolkit` for terminal UI.
+A terminal chat front-end for **any local Ollama model**, built around one
+question: how much context window do I have left?
+
+<!-- Demo GIF goes here once recorded: ![headroom demo](docs/demo.gif) -->
+
+- **Live context telemetry:** a toolbar shows tokens used against the model's
+  real `num_ctx`, read from Ollama's own counts each turn, plus tok/s
+- **Model hot-swap:** `/model` switches mid-conversation and carries history
+  over, so you can draft on a small model and polish on a large one
+- **Per-model config:** flash-attention and thinking defaults resolve through
+  Modelfile `FROM` parents
+- **Streaming Markdown:** syntax-highlighted code blocks with `/copy N`, and
+  chain-of-thought shown dimmed, hidden, or raw
+- **Local-only by default:** no telemetry, one network destination, and saved
+  conversations are plain JSON
+
+Single Python file (`rich` + `prompt_toolkit`), with a pytest suite and CI.
 
 > **Why `headroom` and not `chat`?** macOS ships a `/usr/sbin/chat` binary (a
 > legacy PPP dial-up utility). Naming the command `chat` would shadow it.
-> `headroom` is the project name and the binary name. The *headroom* itself
-> is the unused portion of your model's context window — the status line tells
-> you how much you have left before the next turn pushes you over.
+> The *headroom* is the unused part of your model's context window, and the
+> status line tells you how much is left before the next turn pushes you over.
 
 ## File locations
 
@@ -34,7 +47,7 @@ the cloned repo and re-clone without losing any saved conversations.
 Requires Python 3.10+ and Ollama 0.21+.
 
 ```bash
-git clone <this repo> headroom
+git clone https://github.com/hhawkins9/headroom.git
 cd headroom
 pip install -r requirements.txt
 chmod +x headroom.py
