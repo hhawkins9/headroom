@@ -5,7 +5,7 @@
 A terminal chat front-end for **any local Ollama model**, built around one
 question: how much context window do I have left?
 
-<!-- Demo GIF goes here once recorded: ![headroom demo](docs/demo.gif) -->
+<!-- Demo GIF goes here once recorded: ![headroom demo](assets/demo.gif) -->
 
 - **Live context telemetry:** a toolbar shows tokens used against the model's
   real `num_ctx`, read from Ollama's own counts each turn, plus tok/s
